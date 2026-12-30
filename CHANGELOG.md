@@ -9,6 +9,8 @@ e o versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 > IPsec HA/failover) está em [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## [Não lançado]
+
+## [2.3.6] — 2026-12-30
 ### Corrigido
 - **Instalação nova da v2.3.5 não subia o OpenVPN**: com o volume vazio, o `start.sh` abortava
   ao ler o grupo do `server.conf`, que ainda não existe na primeira subida, e o container
@@ -362,7 +364,8 @@ consolidado na seção **[Não lançado] → 2.2.0** acima.
 ## [2.0.0] — 2026-08-22
 - **Release público inicial do EdgeGate v2.0.0.**
 
-[Não lançado]: https://github.com/7Calvin/edgegate/compare/v2.3.5...HEAD
+[Não lançado]: https://github.com/7Calvin/edgegate/compare/v2.3.6...HEAD
+[2.3.6]: https://github.com/7Calvin/edgegate/compare/v2.3.5...v2.3.6
 [2.3.5]: https://github.com/7Calvin/edgegate/compare/v2.3.4...v2.3.5
 [2.3.4]: https://github.com/7Calvin/edgegate/compare/v2.3.3...v2.3.4
 [2.3.3]: https://github.com/7Calvin/edgegate/compare/v2.3.2...v2.3.3
