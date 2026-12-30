@@ -56,8 +56,12 @@ chmod +x /etc/openvpn/scripts/*.sh 2>/dev/null || true
 # runs as nobody:nogroup.
 # Group OpenVPN drops to (hooks and ccd reads run as it). server.conf is preserved
 # across updates, so read it from there instead of assuming; ours has always been nogroup.
-OVPN_GROUP="$(awk '$1=="group"{print $2; exit}' /etc/openvpn/server.conf 2>/dev/null)"
-getent group "${OVPN_GROUP:-}" >/dev/null 2>&1 || OVPN_GROUP=nogroup
+# (`|| true`: on a fresh install server.conf does not exist yet and this script runs
+# under `set -e` — a failing awk here would abort the very first start.)
+OVPN_GROUP="$(awk '$1=="group"{print $2; exit}' /etc/openvpn/server.conf 2>/dev/null || true)"
+if [ -z "$OVPN_GROUP" ] || ! getent group "$OVPN_GROUP" >/dev/null 2>&1; then
+    OVPN_GROUP=nogroup
+fi
 
 HOOK_SECRET_FILE=/etc/openvpn/hook.secret
 if [ ! -s "$HOOK_SECRET_FILE" ]; then

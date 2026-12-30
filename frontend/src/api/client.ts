@@ -671,6 +671,10 @@ export const systemApi = {
   // Admin: list available version tags (to update to / roll back to a specific one).
   listVersions: () => api.get('/system/update/versions'),
 
+  // Admin: status WITH the update log, via the backend (authenticated). The public
+  // agentStatus() poll below only carries progress.
+  updateStatus: () => api.get('/system/update/status'),
+
   // Admin: kick off the update. Returns a job id immediately.
   startUpdate: (payload?: { ref?: string; backup?: boolean; run_migrations?: boolean }) =>
     api.post('/system/update', payload ?? {}),

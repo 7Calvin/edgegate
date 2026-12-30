@@ -307,7 +307,19 @@ def status():
     if not check_auth():
         return jsonify({"error": "unauthorized"}), 401
     data = read_status()
-    data["log_tail"] = log_tail(int(request.args.get("lines", 80)))
+    # The panel polls this through a Traefik route that injects the agent token (the
+    # backend is down mid-update, so it cannot proxy), which makes that route readable
+    # by ANYONE who can reach the panel. Progress (state/pct/message) is all it needs;
+    # the update log (build output, paths, versions) is only returned to callers that
+    # hold the token themselves — i.e. the backend, which talks to the agent directly.
+    # Traefik always adds X-Forwarded-For and a client cannot remove it.
+    via_proxy = any(h in request.headers for h in ("X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip"))
+    if not via_proxy:
+        try:
+            lines = max(0, min(int(request.args.get("lines", 80)), 500))
+        except ValueError:
+            lines = 80
+        data["log_tail"] = log_tail(lines)
     return jsonify(data)
 
 

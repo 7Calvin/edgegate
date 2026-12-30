@@ -1,4 +1,7 @@
-FROM alpine:3.19
+# 3.23 is the newest Alpine that still ships OpenVPN 2.6.x. 3.24+ moves to OpenVPN 2.7,
+# which drops options that existing (preserved) server.conf files may still carry — do
+# that jump deliberately, not as a side effect of a base-image bump.
+FROM alpine:3.23
 
 LABEL maintainer="EdgeGate"
 LABEL description="OpenVPN Server with EasyRSA"

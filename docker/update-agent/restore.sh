@@ -61,7 +61,15 @@ pg_db="$(_envval POSTGRES_DB)";     pg_db="${pg_db:-edgegate}"
 
 write_status 8 "running" "Extracting backup..."
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-tar -xzf "$RESTORE_FILE" -C "$TMP" >> "$LOG_FILE" 2>&1 || fail 8 "could not extract backup archive"
+# The archive is uploaded through the panel and unpacked here as root: accept only what
+# a backup made by EdgeGate contains — plain files and directories, relative paths.
+archive_is_plain() {   # archive_is_plain <tar.gz>
+    tar -tzf "$1" > "$TMP/.list" 2>/dev/null || return 1
+    grep -qE '(^/|(^|/)\.\.(/|$))' "$TMP/.list" && return 1
+    tar -tvzf "$1" 2>/dev/null | awk '{ t = substr($1, 1, 1); if (t != "-" && t != "d") bad = 1 } END { exit bad ? 1 : 0 }'
+}
+archive_is_plain "$RESTORE_FILE" || fail 8 "backup archive rejected: it must contain only regular files and directories with relative paths"
+tar -xzf "$RESTORE_FILE" -C "$TMP" --no-same-owner >> "$LOG_FILE" 2>&1 || fail 8 "could not extract backup archive"
 SRC="$TMP/$(ls "$TMP" | head -n1)"
 DB_SQL="${SRC}/db.sql"; [ -f "$DB_SQL" ] || DB_SQL="${SRC}/database.sql"
 
@@ -91,7 +99,9 @@ fi
 write_status 60 "running" "Starting services..."
 compose up -d >> "$LOG_FILE" 2>&1
 
-if [ -f "${SRC}/openvpn-pki.tar.gz" ]; then
+if [ -f "${SRC}/openvpn-pki.tar.gz" ] && ! archive_is_plain "${SRC}/openvpn-pki.tar.gz"; then
+    echo "WARN: openvpn-pki.tar.gz rejected (links/special files/absolute paths) — PKI not restored" >> "$LOG_FILE"
+elif [ -f "${SRC}/openvpn-pki.tar.gz" ]; then
     write_status 72 "running" "Restoring OpenVPN PKI/certs..."
     for _ in $(seq 1 15); do compose exec -T openvpn true 2>/dev/null && break; sleep 2; done
     if compose exec -T openvpn tar -xzf - -C /etc/openvpn < "${SRC}/openvpn-pki.tar.gz" >> "$LOG_FILE" 2>&1; then
@@ -111,7 +121,10 @@ compose exec -T backend alembic upgrade head >> "$LOG_FILE" 2>&1 || echo "WARN: 
 write_status 92 "running" "Waiting for services to become healthy..."
 ok=0; deadline=$(( $(date +%s) + 120 ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
-    curl -fsS "$HEALTH_URL" >/dev/null 2>&1 && { ok=1; break; }
+    # The backend's own healthcheck — port 80 alone is answered by the frontend even
+    # when the backend is down (same reasoning as the gate in update.sh).
+    if [ "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' edgegate-backend 2>/dev/null)" = "healthy" ] \
+       && curl -ksS -o /dev/null --max-time 5 "$HEALTH_URL" 2>/dev/null; then ok=1; break; fi
     sleep 3
 done
 [ "$ok" = "1" ] || fail 92 "unhealthy after restore — check ${LOG_FILE}"

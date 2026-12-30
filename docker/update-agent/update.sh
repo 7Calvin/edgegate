@@ -505,7 +505,15 @@ restore_previous_source() {
     echo "Source tree restored to v${pv} (${PREV_SHA:0:8})" >> "$LOG_FILE"
 }
 
-build_images() { compose build $BUILD_SERVICES >> "$LOG_FILE" 2>&1; }
+# --pull refreshes the base images (python, node, nginx, alpine) so security fixes in
+# them reach boxes that would otherwise keep the copy cached at install time forever.
+# If the registry cannot be reached (offline box, broken DNS) fall back to the cached
+# bases rather than failing the update.
+build_images() {
+    compose build --pull $BUILD_SERVICES >> "$LOG_FILE" 2>&1 && return 0
+    echo "Build with --pull failed; retrying with cached base images" >> "$LOG_FILE"
+    compose build $BUILD_SERVICES >> "$LOG_FILE" 2>&1
+}
 
 # Re-check right before building: the backup and the checkout above used disk too.
 ensure_disk_space 44 || echo "WARN: below ${MIN_FREE_MB} MB free before build ($(free_mb) MB) — trying anyway" >> "$LOG_FILE"

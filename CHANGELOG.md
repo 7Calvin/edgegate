@@ -9,6 +9,27 @@ e o versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 > IPsec HA/failover) está em [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## [Não lançado]
+### Corrigido
+- **Instalação nova da v2.3.5 não subia o OpenVPN**: com o volume vazio, o `start.sh` abortava
+  ao ler o grupo do `server.conf`, que ainda não existe na primeira subida, e o container
+  ficava reiniciando. Só afeta instalações novas feitas na 2.3.5; quem atualizou não é
+  afetado. Quem instalou a 2.3.5 do zero resolve atualizando.
+
+### Segurança
+- **Status do update sem o log para quem não está autenticado**: `/update-agent/status` é
+  lido pelo painel sem login (o backend está fora durante o update) e devolvia também o log
+  do update — saída de build, caminhos, versões. Passa a devolver só o progresso; o log
+  vem pelo backend, autenticado, e o painel o busca quando um update falha.
+- **Imagem base do OpenVPN: Alpine 3.19 (sem suporte) → 3.23**, mantendo o OpenVPN na série
+  2.6 (2.6.16 → 2.6.23). A 3.24+ já traz o OpenVPN 2.7, que remove opções que um
+  `server.conf` antigo pode ter; esse salto fica para ser feito de propósito.
+- **Imagens base atualizadas a cada update** (`--pull`), em vez de ficarem para sempre na
+  cópia baixada na instalação. Sem acesso ao registry, o update segue com as que já tem.
+- **Restore valida o arquivo enviado**: só aceita arquivos e diretórios comuns com caminhos
+  relativos (sem links, dispositivos ou caminhos absolutos), no arquivo e no pacote de PKI.
+
+### Alterado
+- A verificação de saúde ao final do restore também passa a olhar o backend de verdade.
 
 ## [2.3.5] — 2026-12-30
 ### Segurança

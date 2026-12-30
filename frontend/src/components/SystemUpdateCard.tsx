@@ -104,9 +104,28 @@ export default function SystemUpdateCard() {
         return
       }
       missed = 0
-      setStatus(s)
+      // The public poll carries no log; keep whatever log we already have on screen.
+      setStatus((prev) => ({ ...s, log_tail: s.log_tail ?? prev?.log_tail }))
       if (!RUNNING_STATES.includes(s.state)) {
         stopPolling()
+        if (s.state !== 'done') {
+          // Failed / rolled back: fetch the log through the backend (authenticated). It
+          // may still be coming back up, so retry for a while.
+          let tries = 0
+          const fetchLog = () => {
+            systemApi
+              .updateStatus()
+              .then((r) => {
+                const tail = r.data?.log_tail
+                if (Array.isArray(tail)) setStatus((prev) => (prev ? { ...prev, log_tail: tail } : prev))
+              })
+              .catch(() => {
+                tries += 1
+                if (tries < 20) setTimeout(fetchLog, 3000)
+              })
+          }
+          fetchLog()
+        }
         if (s.state === 'done') {
           toast({ title: 'Atualização concluída', description: s.message })
           setTimeout(() => window.location.reload(), 3000)
