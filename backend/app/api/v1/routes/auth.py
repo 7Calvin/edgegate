@@ -192,12 +192,30 @@ async def refresh_token(
 async def logout(
     request: Request,
     response: Response,
-    user: User = Depends(get_current_user)
 ):
     """
-    Logout current user: clears the refresh-token cookie (H3) and revokes the
-    current access token via the Redis jti blacklist (M8).
+    Logout: clears the refresh-token cookie (H3), revokes the login session the cookie
+    belongs to, and revokes the current access token via the Redis jti blacklist (M8).
+
+    No valid access token is required: a browser whose access token already expired
+    must still be able to end its session (it used to get 401 and revoke nothing).
     """
+    # Clearing the cookie only removes it from THIS browser; a copy taken earlier would
+    # keep working for days. Revoke the whole session (`sid` survives rotation, so copies
+    # from before the last refresh die too) and this token's own jti.
+    try:
+        import time as _time
+        from app.core.security import decode_token as _decode
+        from app.core.token_blacklist import revoke_jti as _revoke
+        rp = _decode(request.cookies.get(REFRESH_COOKIE_NAME) or "")
+        if rp and rp.get("type") == "refresh" and rp.get("exp"):
+            ttl = int(rp["exp"] - _time.time())
+            if rp.get("sid"):
+                await _revoke("sid:" + str(rp["sid"]), ttl)
+            if rp.get("jti"):
+                await _revoke(rp["jti"], ttl)
+    except Exception:  # noqa: BLE001 — logout must always succeed
+        pass
     _clear_refresh_cookie(response)
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
@@ -395,6 +413,7 @@ async def verify_mfa_login(
 @router.post("/password/change", response_model=MessageResponse)
 async def change_password(
     data: PasswordChangeRequest,
+    response: Response,
     user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -412,5 +431,11 @@ async def change_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=message
         )
+
+    # The change signed every session out (see change_password). Keep THIS browser
+    # logged in: hand it a fresh refresh cookie; its access token is renewed from it.
+    # Never for a service account (it can reach this route with its API key).
+    if user.user_type != UserType.SERVICE:
+        _set_refresh_cookie(response, auth_service.create_tokens(user)["refresh_token"])
 
     return MessageResponse(message=message)

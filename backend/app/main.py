@@ -39,6 +39,10 @@ app = FastAPI(
     docs_url="/docs" if _docs_on else None,
     redoc_url="/redoc" if _docs_on else None,
     openapi_url="/openapi.json" if _docs_on else None,
+    # Newer FastAPI rejects a JSON body sent without `Content-Type: application/json`.
+    # Scripts written against the API with a service-account key may not send it; keep
+    # accepting them as before.
+    strict_content_type=False,
 )
 
 
@@ -147,18 +151,32 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    logger.error(f"Validation error: {exc.errors()}")
-    # Sanitize errors: Pydantic v2 may include ValueError objects
-    # in ctx that are not JSON serializable
+    # Sanitize errors: Pydantic v2 may include ValueError objects in ctx that are not
+    # JSON serializable. The submitted value ("input") is NEVER logged, and is only
+    # echoed back when it is a plain value of a non-sensitive field: for a missing
+    # field Pydantic reports the WHOLE body as input, passwords included.
+    sensitive = ("pass", "secret", "token", "psk", "key", "code", "credential")
     sanitized_errors = []
     for err in exc.errors():
+        loc = list(err.get("loc", []))
+        value = err.get("input")
+        hide = (
+            value is None
+            or len(loc) < 2  # the error is about the body as a whole
+            or isinstance(value, (dict, list, tuple, set, bytes))
+            or any(isinstance(part, str) and any(w in part.lower() for w in sensitive) for part in loc)
+        )
         clean_err = {
             "type": err.get("type", ""),
-            "loc": list(err.get("loc", [])),
+            "loc": loc,
             "msg": str(err.get("msg", "")),
-            "input": str(err.get("input", "")) if err.get("input") is not None else None,
+            "input": None if hide else str(value)[:200],
         }
         sanitized_errors.append(clean_err)
+    logger.error(
+        "Validation error on %s %s: %s", request.method, request.url.path,
+        [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in sanitized_errors],
+    )
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content={
@@ -493,11 +511,9 @@ async def root():
 @app.get("/health", tags=["Health"])
 async def health_check():
     """Health check endpoint for Docker/K8s"""
-    return {
-        "status": "healthy",
-        "version": settings.VERSION,
-        "environment": settings.ENVIRONMENT
-    }
+    # Unauthenticated: no version/environment here (they tell a scanner exactly which
+    # release to look up). The panel reads the version from authenticated routes.
+    return {"status": "healthy"}
 
 
 @app.get("/ready", tags=["Health"])

@@ -215,10 +215,14 @@ class AuthService:
     def create_tokens(
         self,
         user: User,
-        mfa_pending: bool = False
+        mfa_pending: bool = False,
+        sid: Optional[str] = None,
     ) -> dict:
         """
         Create access and refresh tokens for user.
+
+        `sid` identifies the login session: it is kept across refresh-token rotations,
+        so logout can revoke every refresh token descended from that login.
 
         Args:
             user: The authenticated user
@@ -242,7 +246,8 @@ class AuthService:
             expires_delta = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
         access_token = create_access_token(token_data, expires_delta)
-        refresh_token = create_refresh_token({"sub": str(user.id)})
+        import secrets as _secrets
+        refresh_token = create_refresh_token({"sub": str(user.id), "sid": sid or _secrets.token_hex(12)})
 
         return {
             "access_token": access_token,
@@ -265,6 +270,14 @@ class AuthService:
         if not user_id:
             return None
 
+        # Revoked at logout, or issued before the last password change.
+        from app.core.token_blacklist import is_jti_revoked, is_token_stale
+        if await is_jti_revoked(payload.get("jti")) or await is_token_stale(user_id, payload):
+            return None
+        sid = payload.get("sid")
+        if sid and await is_jti_revoked("sid:" + str(sid)):
+            return None
+
         # Get user
         result = await self.db.execute(
             select(User).where(User.id == user_id)
@@ -273,8 +286,17 @@ class AuthService:
 
         if not user or not user.is_active or user.is_expired:
             return None
+        # Service accounts authenticate with their API key only — never a browser session.
+        if user.user_type == UserType.SERVICE:
+            return None
 
-        return self.create_tokens(user)
+        tokens = self.create_tokens(user, sid=sid)
+        # A password change that landed while this refresh was in flight (after the check
+        # above, before the new tokens were minted) would otherwise be outrun: the new
+        # tokens are dated after the cutoff. Look again with the token we were given.
+        if await is_token_stale(user_id, payload):
+            return None
+        return tokens
 
     async def setup_mfa(self, user: User) -> dict:
         """
@@ -371,6 +393,10 @@ class AuthService:
         # Hash and save new password
         user.password_hash = hash_password(new_password)
         await self.db.commit()
+
+        # Every session opened with the old password ends here.
+        from app.core.token_blacklist import revoke_user_tokens
+        await revoke_user_tokens(str(user.id))
 
         logger.info(f"Password changed for user: {user.username}")
         return True, "Password changed successfully"

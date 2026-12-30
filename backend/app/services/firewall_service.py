@@ -331,23 +331,28 @@ class FirewallService:
         """Convert a FirewallRule to nftables syntax"""
         parts = []
 
+        # The columns are INET: the driver hands back ipaddress objects, not strings
+        # (`"," in <IPv4Interface>` raised TypeError -> 500 on any rule with a network).
+        source = str(rule.source_network) if rule.source_network else ""
+        destination = str(rule.destination_network) if rule.destination_network else ""
+
         # Source network
-        if rule.source_network:
-            if "," in rule.source_network:
+        if source:
+            if "," in source:
                 # Multiple networks - use nftables set syntax
-                networks = rule.source_network.replace(" ", "")
+                networks = source.replace(" ", "")
                 parts.append(f"ip saddr {{ {networks} }}")
             else:
-                parts.append(f"ip saddr {rule.source_network}")
+                parts.append(f"ip saddr {source}")
 
         # Destination network
-        if rule.destination_network:
-            if "," in rule.destination_network:
+        if destination:
+            if "," in destination:
                 # Multiple networks - use nftables set syntax
-                networks = rule.destination_network.replace(" ", "")
+                networks = destination.replace(" ", "")
                 parts.append(f"ip daddr {{ {networks} }}")
             else:
-                parts.append(f"ip daddr {rule.destination_network}")
+                parts.append(f"ip daddr {destination}")
 
         # Protocol
         if rule.protocol != ProtocolType.ALL:

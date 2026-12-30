@@ -3,7 +3,10 @@ Security utilities - Password hashing, JWT, MFA
 """
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
-from jose import JWTError, jwt
+import time
+
+import jwt
+from jwt import PyJWTError as JWTError
 from passlib.context import CryptContext
 import pyotp
 import qrcode
@@ -81,6 +84,7 @@ def create_access_token(
         "iat": datetime.utcnow(),
         "type": "access",
         "jti": secrets.token_hex(16),  # unique id so logout can revoke it (M8)
+        "iatf": time.time(),  # sub-second issue time, for the password-change cutoff
     })
 
     encoded_jwt = jwt.encode(
@@ -108,7 +112,9 @@ def create_refresh_token(
     to_encode.update({
         "exp": expire,
         "iat": datetime.utcnow(),
-        "type": "refresh"
+        "type": "refresh",
+        "jti": secrets.token_hex(16),
+        "iatf": time.time(),  # sub-second issue time, for the password-change cutoff
     })
 
     encoded_jwt = jwt.encode(
@@ -128,7 +134,8 @@ def decode_token(token: str) -> Optional[Dict[str, Any]]:
             algorithms=[settings.JWT_ALGORITHM]
         )
         return payload
-    except JWTError:
+    except (JWTError, UnicodeError, ValueError, TypeError):
+        # Not only PyJWT's own errors: this is also fed API keys and arbitrary strings.
         return None
 
 

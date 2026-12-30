@@ -259,11 +259,14 @@ async def download_backup(admin: User = Depends(require_admin)):
             raise HTTPException(500, f"pg_dump failed: {(r.stderr or b'').decode()[:300]}")
 
         # 2) OpenVPN PKI/certs from the volume (best effort — a fresh VPN may have none).
+        #    `easy-rsa/pki` is the real PKI: CA private key, index, issued client certs.
+        #    Without it a restore on a new machine cannot issue or revoke certificates
+        #    for the existing CA. This makes the archive as sensitive as the CA itself.
         with open(os.path.join(bdir, "openvpn-pki.tar.gz"), "wb") as f:
             subprocess.run(
                 ["docker", "exec", ovpn, "sh", "-c",
                  "cd /etc/openvpn && tar -czf - $(ls -d ca.crt server.crt server.key ta.key "
-                 "dh.pem server.conf ccd ipp.txt pki 2>/dev/null)"],
+                 "dh.pem server.conf ccd ipp.txt crl.pem pki easy-rsa/pki 2>/dev/null)"],
                 stdout=f, stderr=subprocess.DEVNULL, timeout=120,
             )
 

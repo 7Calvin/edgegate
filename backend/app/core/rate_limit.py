@@ -1,6 +1,7 @@
 """Login brute-force protection backed by Redis.
 
-Fixed-window failure counters per source IP and per username. If Redis is
+Fixed-window failure counters per source IP, per username+IP, and a higher
+ceiling per username across all IPs. If Redis is
 unavailable the checks fail OPEN (log a warning and allow) so an infra outage
 never locks every operator out — availability is favored over strictness here,
 and the panel still has MFA + Trusted-Hosts as additional controls.
@@ -22,9 +23,15 @@ WINDOW_SECONDS = 15 * 60
 # not lock that user's panel login, and a whole office usually shares one source IP.
 VPN_IP_MAX_FAILURES = 60
 VPN_USER_MAX_FAILURES = 10
+# The per-username limit counts failures from ONE source IP. Counted across all IPs it
+# let anyone lock a known account (e.g. `admin`) out of the panel with 8 wrong
+# passwords every 15 minutes. A much higher ceiling across all IPs still bounds a
+# distributed guessing attack.
+USER_ALL_IPS_MAX_FAILURES = 40
+VPN_USER_ALL_IPS_MAX_FAILURES = 50
 _SCOPES = {
-    "login": ("login_fail", IP_MAX_FAILURES, USER_MAX_FAILURES),
-    "vpn": ("vpn_fail", VPN_IP_MAX_FAILURES, VPN_USER_MAX_FAILURES),
+    "login": ("login_fail", IP_MAX_FAILURES, USER_MAX_FAILURES, USER_ALL_IPS_MAX_FAILURES),
+    "vpn": ("vpn_fail", VPN_IP_MAX_FAILURES, VPN_USER_MAX_FAILURES, VPN_USER_ALL_IPS_MAX_FAILURES),
 }
 
 
@@ -35,12 +42,17 @@ class RateLimitStatus:
 
 
 def _keys(client_ip: Optional[str], username: Optional[str], scope: str = "login") -> List[Tuple[str, int]]:
-    prefix, ip_max, user_max = _SCOPES[scope]
+    prefix, ip_max, user_max, user_all_max = _SCOPES[scope]
     keys: List[Tuple[str, int]] = []
     if client_ip:
         keys.append((f"{prefix}:ip:{client_ip}", ip_max))
     if username:
-        keys.append((f"{prefix}:user:{username.lower()}", user_max))
+        name = username.lower()
+        if client_ip:
+            keys.append((f"{prefix}:userip:{name}|{client_ip}", user_max))
+            keys.append((f"{prefix}:userall:{name}", user_all_max))
+        else:  # source unknown: fall back to the strict per-username limit
+            keys.append((f"{prefix}:user:{name}", user_max))
     return keys
 
 

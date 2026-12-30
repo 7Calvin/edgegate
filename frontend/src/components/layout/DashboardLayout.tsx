@@ -5,13 +5,17 @@ import { Logo, LogoMark } from '@/components/Logo'
 import { CommandPalette } from '@/components/CommandPalette'
 import { SystemBell } from '@/components/SystemBell'
 import { useSystemStatus } from '@/hooks/useSystemStatus'
-import { LogOut, Menu, X, Search, PanelLeftClose, PanelLeft, ChevronDown } from 'lucide-react'
+import { LogOut, Menu, X, Search, PanelLeftClose, PanelLeft, ChevronDown, ShieldAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { systemApi } from '@/api/client'
 
 export default function DashboardLayout() {
   const { user, logout } = useAuthStore()
+  // MFA required by an admin but not enrolled yet: enrolment can be skipped for now, but
+  // the reminder comes back on every login / page load (the dismissal is memory-only).
+  const [mfaReminderSkipped, setMfaReminderSkipped] = useState(false)
+  const showMfaReminder = !!user && user.mfa_required && !user.mfa_enabled && !mfaReminderSkipped
   const location = useLocation()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('eg.rail') === '1')
@@ -206,6 +210,39 @@ export default function DashboardLayout() {
         </header>
 
         <main className="p-4 lg:p-6">
+          {showMfaReminder && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-col gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex items-start gap-3">
+                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    A autenticação de dois fatores é obrigatória para a sua conta
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    Você ainda não configurou o MFA. Configure agora para proteger o seu acesso.
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMfaReminderSkipped(true)}
+                  className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground"
+                >
+                  Agora não
+                </button>
+                <Link
+                  to="/settings"
+                  className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                >
+                  Configurar MFA
+                </Link>
+              </div>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

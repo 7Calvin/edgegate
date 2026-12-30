@@ -296,9 +296,11 @@ class Settings(BaseSettings):
         if self.ENVIRONMENT != "production":
             return self
         insecure = {
-            "SECRET_KEY": {"change-me-in-production", "dev-secret-key-change-in-production"},
-            "JWT_SECRET_KEY": {"change-me-jwt-secret", "dev-jwt-secret-change-in-production"},
-            "POSTGRES_PASSWORD": {"change-me", "changeme"},
+            "SECRET_KEY": {"change-me-in-production", "dev-secret-key-change-in-production",
+                           "your-super-secret-key-change-this-in-production"},
+            "JWT_SECRET_KEY": {"change-me-jwt-secret", "dev-jwt-secret-change-in-production",
+                               "your-jwt-secret-key-change-this"},
+            "POSTGRES_PASSWORD": {"change-me", "changeme", "change-this-secure-password"},
             "NAT_AGENT_TOKEN": {"changeme-nat-token"},
             "UPDATE_AGENT_TOKEN": {"changeme-update-token"},
             "INITIAL_ADMIN_PASSWORD": {"temp123$$", "Admin123!@#456", "ChangeThisPassword123!"},

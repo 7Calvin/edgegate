@@ -9,6 +9,48 @@ e o versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 > IPsec HA/failover) está em [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## [Não lançado]
+### Segurança
+- **Sessões encerradas na troca de senha e no logout**: o refresh token continuava válido por
+  7 dias depois de um logout, de uma troca de senha ou de um reset feito pelo admin. Agora o
+  logout encerra aquela sessão de login inteira (inclusive cópias antigas do cookie) e
+  funciona mesmo com o access token já expirado; trocar/redefinir a senha, ou regenerar a
+  API key de uma service account, encerra todas as sessões daquele usuário (o navegador
+  que fez a troca continua logado). Service accounts não obtêm sessão de navegador.
+- **Bloqueio de login por origem**: 8 senhas erradas para `admin`, vindas de qualquer lugar,
+  bloqueavam o login do admin de verdade por 15 minutos. O limite de 8 passa a valer por
+  usuário + IP de origem; continua existindo um teto por usuário somando todas as origens (40).
+- **Dependências do backend atualizadas**: FastAPI 0.109 → 0.170, Starlette 0.35 → 1.11
+  (inclui a correção do upload multipart sem login que esgotava memória), pydantic, uvicorn,
+  cryptography, paramiko e python-multipart. `python-jose` (com falhas sem correção) foi
+  trocado por PyJWT; os tokens já emitidos continuam válidos.
+- **Imagem do backend sem o que não usa**: celery, flower, aiohttp, jinja2 e as ferramentas
+  de teste/lint saíram da imagem (ficam em `requirements-dev.txt`).
+- **Senhas fora do log**: um erro de validação gravava no log, e devolvia na resposta, o
+  valor enviado — inclusive senhas. O log passa a ter só o campo e o motivo.
+- **Auditoria de ações sensíveis** que não deixavam registro: download e restore de backup,
+  export de túnel IPsec (com PSK), visualização dos segredos IPsec, liberação/alteração/
+  revogação de acesso VPN, derrubada de sessão, Trusted Hosts e regeneração de API key.
+- `/health` não informa mais a versão nem o ambiente para quem não está autenticado.
+- A trava que impede subir em produção com segredo padrão cobre também os valores de exemplo
+  do `.env.example`.
+
+### Adicionado
+- **Backup completo inclui o PKI do OpenVPN** (chave da CA, índice e certificados emitidos).
+  Antes, um restore em máquina nova perdia a CA original: não dava para emitir nem revogar
+  certificados dos usuários existentes. O restore substitui o PKI da instalação pelo do
+  backup. **O arquivo de backup passa a conter a chave privada da CA — guarde-o como tal.**
+  Backups antigos (sem o PKI) continuam restaurando como antes.
+- **Aviso de MFA pendente**: conta marcada como "MFA obrigatório" que ainda não configurou o
+  MFA vê um aviso no painel a cada login, com atalho para configurar e opção "Agora não".
+
+### Atenção ao atualizar
+- **Backup agendado por SFTP para servidores antigos**: o paramiko 5 não oferece mais
+  `ssh-rsa` (SHA-1) nem `diffie-hellman-group14-sha1`. Depois de atualizar, use "executar
+  agora" em cada backup agendado para confirmar que o destino ainda aceita a conexão.
+
+### Corrigido
+- **Preview do firewall (`/firewall/config`) retornava erro 500** quando alguma regra tinha
+  rede de origem ou destino.
 
 ## [2.3.6] — 2026-12-30
 ### Corrigido

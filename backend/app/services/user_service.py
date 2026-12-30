@@ -270,6 +270,10 @@ class UserService:
         user.password_hash = hash_password(new_password)
         await self.db.commit()
 
+        # Every session opened with the old password ends here.
+        from app.core.token_blacklist import revoke_user_tokens
+        await revoke_user_tokens(str(user.id))
+
         logger.info(f"Password reset for user: {user.username}")
         return True
 
@@ -287,6 +291,9 @@ class UserService:
         user.api_key_hash = hash_api_key(api_key)
         user.password_hash = hash_password(api_key)
         await self.db.commit()
+
+        from app.core.token_blacklist import revoke_user_tokens
+        await revoke_user_tokens(str(user.id))
 
         logger.info(f"API key regenerated for service account: {user.username}")
         return api_key, None

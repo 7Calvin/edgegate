@@ -69,8 +69,8 @@ async def get_current_user(
             )
 
         # Reject access tokens revoked at logout (M8). Fails open if Redis is down.
-        from app.core.token_blacklist import is_jti_revoked
-        if await is_jti_revoked(payload.get("jti")):
+        from app.core.token_blacklist import is_jti_revoked, is_token_stale
+        if await is_jti_revoked(payload.get("jti")) or await is_token_stale(user_id, payload):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Token has been revoked",

@@ -104,6 +104,13 @@ if [ -f "${SRC}/openvpn-pki.tar.gz" ] && ! archive_is_plain "${SRC}/openvpn-pki.
 elif [ -f "${SRC}/openvpn-pki.tar.gz" ]; then
     write_status 72 "running" "Restoring OpenVPN PKI/certs..."
     for _ in $(seq 1 15); do compose exec -T openvpn true 2>/dev/null && break; sleep 2; done
+    # Backups made by v2.3.7+ carry the real PKI (easy-rsa/pki: CA key, index, issued
+    # certs). Replace the PKI of this install instead of merging two CAs' files.
+    # (no `| grep -q`: under pipefail tar dies of SIGPIPE and the test reads as false)
+    if tar -tzf "${SRC}/openvpn-pki.tar.gz" easy-rsa/pki/ca.crt >/dev/null 2>&1; then
+        echo "Backup carries the OpenVPN PKI — replacing the current one" >> "$LOG_FILE"
+        compose exec -T openvpn rm -rf /etc/openvpn/easy-rsa/pki < /dev/null >> "$LOG_FILE" 2>&1 || true
+    fi
     if compose exec -T openvpn tar -xzf - -C /etc/openvpn < "${SRC}/openvpn-pki.tar.gz" >> "$LOG_FILE" 2>&1; then
         compose restart openvpn >> "$LOG_FILE" 2>&1 || true
     else
