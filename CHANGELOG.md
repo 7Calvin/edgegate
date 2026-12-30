@@ -9,6 +9,8 @@ e o versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 > IPsec HA/failover) está em [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## [Não lançado]
+
+## [2.3.7] — 2026-12-30
 ### Segurança
 - **Sessões encerradas na troca de senha e no logout**: o refresh token continuava válido por
   7 dias depois de um logout, de uma troca de senha ou de um reset feito pelo admin. Agora o
@@ -406,7 +408,8 @@ consolidado na seção **[Não lançado] → 2.2.0** acima.
 ## [2.0.0] — 2026-08-22
 - **Release público inicial do EdgeGate v2.0.0.**
 
-[Não lançado]: https://github.com/7Calvin/edgegate/compare/v2.3.6...HEAD
+[Não lançado]: https://github.com/7Calvin/edgegate/compare/v2.3.7...HEAD
+[2.3.7]: https://github.com/7Calvin/edgegate/compare/v2.3.6...v2.3.7
 [2.3.6]: https://github.com/7Calvin/edgegate/compare/v2.3.5...v2.3.6
 [2.3.5]: https://github.com/7Calvin/edgegate/compare/v2.3.4...v2.3.5
 [2.3.4]: https://github.com/7Calvin/edgegate/compare/v2.3.3...v2.3.4
