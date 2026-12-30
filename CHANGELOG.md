@@ -9,6 +9,8 @@ e o versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 > IPsec HA/failover) está em [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## [Não lançado]
+
+## [2.3.3] — 2026-12-30
 ### Alterado
 - **Update pelo painel não falha mais por falta de disco**: antes de mexer em qualquer coisa
   o `update.sh` mede o espaço livre (diretório de instalação e os dois armazenamentos do
@@ -309,7 +311,8 @@ consolidado na seção **[Não lançado] → 2.2.0** acima.
 ## [2.0.0] — 2026-08-22
 - **Release público inicial do EdgeGate v2.0.0.**
 
-[Não lançado]: https://github.com/7Calvin/edgegate/compare/v2.3.2...HEAD
+[Não lançado]: https://github.com/7Calvin/edgegate/compare/v2.3.3...HEAD
+[2.3.3]: https://github.com/7Calvin/edgegate/compare/v2.3.2...v2.3.3
 [2.3.2]: https://github.com/7Calvin/edgegate/compare/v2.3.1...v2.3.2
 [2.3.1]: https://github.com/7Calvin/edgegate/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/7Calvin/edgegate/compare/v2.2.2...v2.3.0
