@@ -158,6 +158,45 @@ def ensure_xfrm_boot_oneshot():
 ensure_xfrm_boot_oneshot()
 
 
+def reclaim_docker_disk_if_low(min_free_mb=4096):
+    """Free dangling images + build cache when the docker disk is short. Transitional:
+    update.sh does this itself from v2.3.3 on, but an update runs the update.sh of the
+    version being LEFT, so a box coming from an older version would build the new images
+    without any cleanup. This agent is refreshed and restarted by every updater right
+    before the image build, so doing it here covers that one hop. Only removes what
+    docker can rebuild; once per restart (not per gunicorn worker); never fatal."""
+    try:
+        import fcntl
+        import shutil
+        import time
+        if not shutil.which('docker'):
+            return
+        stamp = '/run/edgegate-disk-reclaim.stamp'
+        with open(stamp, 'a+') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.seek(0)
+            try:
+                if time.time() - float(f.read().strip() or 0) < 300:
+                    return
+            except ValueError:
+                pass
+            free = min(shutil.disk_usage(d).free for d in ('/var/lib/docker', '/var/lib/containerd', '/opt/edgegate')
+                       if os.path.isdir(d)) // (1024 * 1024)
+            if free < min_free_mb:
+                for cmd in (['docker', 'image', 'prune', '-f'], ['docker', 'builder', 'prune', '-f']):
+                    subprocess.run(cmd, check=False, timeout=180,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                logger.info("Low disk (%d MB free): pruned dangling images and build cache", free)
+            f.seek(0)
+            f.truncate()
+            f.write(str(time.time()))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("reclaim_docker_disk_if_low failed: %s", e)
+
+
+reclaim_docker_disk_if_low()
+
+
 def check_auth():
     # Constant-time comparison to avoid a token timing side-channel.
     header = request.headers.get('Authorization', '')

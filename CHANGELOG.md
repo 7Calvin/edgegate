@@ -9,6 +9,25 @@ e o versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 > IPsec HA/failover) está em [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## [Não lançado]
+### Alterado
+- **Update pelo painel não falha mais por falta de disco**: antes de mexer em qualquer coisa
+  o `update.sh` mede o espaço livre (diretório de instalação e os dois armazenamentos do
+  Docker) e, se houver menos de 3 GB, libera sozinho o que é seguro — imagens antigas sem
+  uso e cache de build de updates anteriores e, se ainda faltar, backups pré-update antigos
+  (mantém os 3 mais recentes). Se mesmo assim não couber, o update para ali com uma
+  mensagem dizendo quanto falta, sem ter alterado nada.
+- **Build que falha é repetido uma vez** depois de uma limpeza completa do cache; se falhar
+  de novo, os arquivos e a versão anteriores são restaurados — acabou o estado "painel diz
+  versão nova, tela é a antiga".
+- **Limpeza ao final de todo update**: as imagens substituídas e o cache de build antigo são
+  removidos, então o uso de disco para de crescer a cada atualização.
+- **Verificação de saúde do update passa a olhar o backend de verdade**: o teste antigo
+  (`curl http://localhost/health`) era respondido pelo frontend enquanto o backend estava
+  fora ou subindo, então um backend quebrado passava e o rollback automático não disparava.
+  Agora exige o healthcheck do próprio container do backend, além da resposta do Traefik.
+- O `update.sh` que roda num update é o da versão que está saindo; para o primeiro update
+  já ser protegido, o ipsec-agent (atualizado antes do build) faz a mesma limpeza quando o
+  disco está abaixo de 4 GB.
 
 ## [2.3.2] — 2026-12-30
 ### Segurança

@@ -38,13 +38,18 @@ LOCK_FILE="${STATE_DIR}/update.lock"
 STATUS_FILE="${STATE_DIR}/status.json"
 LOG_FILE="${STATE_DIR}/update.log"
 HEALTH_URL="${HEALTH_URL:-http://localhost/health}"
-HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-120}"   # seconds to wait for /health after up
+HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-180}"   # seconds to wait for the stack to be healthy after up
 OPENVPN_CONTAINER="${OPENVPN_CONTAINER:-edgegate-openvpn}"
 BACKEND_CONTAINER="${BACKEND_CONTAINER:-edgegate-backend}"
 
 # Services rebuilt on update. Postgres/redis/traefik are intentionally excluded
 # so they never restart during an update.
 BUILD_SERVICES="backend frontend nat-agent openvpn"
+
+# Disk headroom required before building (MB), and what cleanup may keep.
+MIN_FREE_MB="${MIN_FREE_MB:-3072}"
+BUILD_CACHE_KEEP="${BUILD_CACHE_KEEP:-168h}"          # build cache younger than this survives a light cleanup
+KEEP_BACKUPS_LOW_DISK="${KEEP_BACKUPS_LOW_DISK:-3}"   # pre-update backups kept when disk is short
 
 # Inputs (from the agent, via env)
 UPDATE_REF="${UPDATE_REF:-}"                       # tag/branch; empty => latest tag
@@ -99,10 +104,70 @@ write_status 3 "running" "Preflight checks..."
 command -v docker >/dev/null 2>&1 || fail 3 "docker not found on host"
 command -v git >/dev/null 2>&1 || fail 3 "git not found on host"
 
-# Disk space guard (need a few GB to rebuild images).
-avail_kb="$(df -Pk "$INSTALL_DIR" | awk 'NR==2{print $4}')"
-if [ -n "$avail_kb" ] && [ "$avail_kb" -lt 2097152 ]; then
-    fail 3 "Not enough disk space (<2GB free) to rebuild images"
+# ---------- Disk space: reclaim first, then guard ----------
+# An update rebuilds four images while the old ones are still running, so it needs
+# headroom. Running out mid-build used to leave the box half-updated (new files and
+# VERSION on disk, old frontend image still serving). So: measure the tightest of the
+# filesystems involved, and when it is below MIN_FREE_MB free what is safe to free —
+# dangling images and build cache left by earlier updates, then old pre-update
+# backups — BEFORE anything is changed. If that is still not enough, stop here with
+# a message that says how much is missing; nothing has been touched yet.
+DOCKER_ROOT="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null)"
+[ -d "$DOCKER_ROOT" ] || DOCKER_ROOT=/var/lib/docker
+
+free_mb() {   # smallest free space (MB) across install dir + docker/containerd stores
+    local min="" d v
+    for d in "$INSTALL_DIR" "$DOCKER_ROOT" /var/lib/containerd; do
+        [ -d "$d" ] || continue
+        v="$(df -Pm "$d" 2>/dev/null | awk 'NR==2{print $4}')"
+        case "$v" in ''|*[!0-9]*) continue ;; esac
+        if [ -z "$min" ] || [ "$v" -lt "$min" ]; then min="$v"; fi
+    done
+    echo "${min:-0}"
+}
+
+prune_old_backups() {   # keep the newest $1 pre-update backups
+    local keep="$1" d
+    ls -1dt "${BACKUP_DIR}"/pre-update-* 2>/dev/null | tail -n "+$((keep + 1))" | while read -r d; do
+        [ -d "$d" ] || continue
+        echo "Removing old backup $d ($(du -sm "$d" 2>/dev/null | cut -f1) MB)" >> "$LOG_FILE"
+        rm -rf -- "$d"
+    done
+}
+
+# reclaim_disk light|deep — only ever removes things docker can rebuild or that are
+# superseded. Never `image prune -a` (base images may not be re-pullable on a box with
+# broken DNS), never volumes, never anything a running container uses.
+reclaim_disk() {
+    local level="$1"
+    docker image prune -f >> "$LOG_FILE" 2>&1 || true
+    if [ "$level" = "deep" ]; then
+        docker builder prune -af >> "$LOG_FILE" 2>&1 || true
+        prune_old_backups "$KEEP_BACKUPS_LOW_DISK"
+    else
+        docker builder prune -f --filter "until=${BUILD_CACHE_KEEP}" >> "$LOG_FILE" 2>&1 || true
+    fi
+}
+
+ensure_disk_space() {   # ensure_disk_space <pct>; returns 1 when still short
+    local pct="$1" free
+    free="$(free_mb)"
+    echo "Disk: ${free} MB free (need ${MIN_FREE_MB} MB)" >> "$LOG_FILE"
+    [ "$free" -ge "$MIN_FREE_MB" ] && return 0
+    docker system df >> "$LOG_FILE" 2>&1 || true
+    write_status "$pct" "running" "Low disk space (${free} MB free) — removing old images and build cache..."
+    reclaim_disk light
+    free="$(free_mb)"
+    echo "Disk after light cleanup: ${free} MB free" >> "$LOG_FILE"
+    [ "$free" -ge "$MIN_FREE_MB" ] && return 0
+    reclaim_disk deep
+    free="$(free_mb)"
+    echo "Disk after deep cleanup: ${free} MB free" >> "$LOG_FILE"
+    [ "$free" -ge "$MIN_FREE_MB" ]
+}
+
+if ! ensure_disk_space 3; then
+    fail 3 "Not enough disk space to update: $(free_mb) MB free after removing old images, build cache and old backups; ${MIN_FREE_MB} MB needed. Free up or grow the disk and try again — nothing was changed."
 fi
 
 # Record whether OpenVPN currently has a CA, so we can prove it survives.
@@ -414,9 +479,48 @@ ensure_update_agent_route || true
 
 # ==================== Build BEFORE touching running containers ====================
 # If a build fails here, nothing has been stopped or recreated yet.
+
+# Put the previous source tree (and VERSION) back, so a failed build does not leave
+# new files next to old containers — the "panel says new version, UI is the old one"
+# state. Only when the repo's previous commit really is the installed version (on a
+# freshly cloned repo it is not, and syncing it back would be a different version).
+restore_previous_source() {
+    [ -n "$PREV_SHA" ] && [ "$PREV_SHA" != "$NEW_SHA" ] || return 1
+    local pv
+    pv="$(cd "$REPO_DIR" && git show "${PREV_SHA}:${REPO_SUBDIR:+${REPO_SUBDIR}/}VERSION" 2>/dev/null | tr -d '[:space:]')"
+    [ -n "$pv" ] && [ "$pv" = "$INSTALLED_VERSION" ] || return 1
+    ( cd "$REPO_DIR" && git checkout -f "$PREV_SHA" >> "$LOG_FILE" 2>&1 ) || return 1
+    rsync -a --delete --exclude='node_modules' --exclude='dist' --exclude='.next' \
+        "${SRC}/frontend/" "${INSTALL_DIR}/frontend/" >> "$LOG_FILE" 2>&1 || return 1
+    rsync -a --delete --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' \
+        "${SRC}/backend/" "${INSTALL_DIR}/backend/" >> "$LOG_FILE" 2>&1 || return 1
+    rsync -a --delete "${SRC}/docker/" "${INSTALL_DIR}/docker/" >> "$LOG_FILE" 2>&1 || return 1
+    [ -f "${SRC}/VERSION" ] && cp -f "${SRC}/VERSION" "${INSTALL_DIR}/VERSION"
+    echo "Source tree restored to v${pv} (${PREV_SHA:0:8})" >> "$LOG_FILE"
+}
+
+build_images() { compose build $BUILD_SERVICES >> "$LOG_FILE" 2>&1; }
+
+# Re-check right before building: the backup and the checkout above used disk too.
+ensure_disk_space 44 || echo "WARN: below ${MIN_FREE_MB} MB free before build ($(free_mb) MB) — trying anyway" >> "$LOG_FILE"
+
 write_status 45 "running" "Building images (this can take a few minutes)..."
-if ! compose build $BUILD_SERVICES >> "$LOG_FILE" 2>&1; then
-    fail 45 "Image build failed — no containers were changed, system still running"
+if ! build_images; then
+    # One retry after freeing everything that can be freed: a build that died for lack
+    # of space (or on a corrupt cache layer) usually passes on a clean cache.
+    echo "Build failed (free: $(free_mb) MB). Cleaning up and retrying once..." >> "$LOG_FILE"
+    write_status 47 "running" "Build failed — freeing disk space and retrying once..."
+    reclaim_disk deep
+    echo "Disk before retry: $(free_mb) MB free" >> "$LOG_FILE"
+    if ! build_images; then
+        why="Image build failed"
+        tail -n 200 "$LOG_FILE" | grep -qi 'no space left on device' \
+            && why="Image build failed: disk full ($(free_mb) MB free after cleanup)"
+        if restore_previous_source; then
+            fail 45 "${why} — previous version restored, no containers were changed, system still running"
+        fi
+        fail 45 "${why} — no containers were changed, system still running"
+    fi
 fi
 
 # ==================== Apply (recreate changed containers, no down) ====================
@@ -467,11 +571,39 @@ elif [ "$RUN_MIGRATIONS" = "1" ]; then
 fi
 
 # ==================== Health gate ====================
+# BEGIN health-gate
+# The gate must look at the BACKEND itself. `curl -f http://localhost/health` alone
+# proves nothing: while the backend is down or still starting, traefik has no route for
+# it and the request falls through to the frontend, which answers 200 (SPA fallback) or
+# a redirect to https — so a broken backend used to pass and never trigger the rollback.
+#   1. backend: its own docker healthcheck (or /health inside the container if the
+#      image has none);
+#   2. edge: traefik answers on $HEALTH_URL (200, or a redirect to https).
+backend_healthy() {
+    local hs
+    hs="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$BACKEND_CONTAINER" 2>/dev/null)"
+    case "$hs" in
+        healthy) return 0 ;;
+        none) docker exec "$BACKEND_CONTAINER" python -c \
+                "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health', timeout=5).status == 200 else 1)" \
+                >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+edge_healthy() {
+    case "$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 5 "$HEALTH_URL" 2>/dev/null)" in
+        200|301|302|307|308) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+stack_healthy() { backend_healthy && edge_healthy; }
+# END health-gate
+
 write_status 85 "running" "Waiting for services to become healthy..."
 healthy=0
 deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
-    if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then healthy=1; break; fi
+    if stack_healthy; then healthy=1; break; fi
     sleep 3
 done
 
@@ -488,10 +620,10 @@ if [ "$healthy" != "1" ]; then
         compose build $BUILD_SERVICES >> "$LOG_FILE" 2>&1 || true
         compose up -d $BUILD_SERVICES >> "$LOG_FILE" 2>&1 || true
         # Re-check health after rollback
-        rb_deadline=$(( $(date +%s) + 90 ))
+        rb_deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
         rb_ok=0
         while [ "$(date +%s)" -lt "$rb_deadline" ]; do
-            curl -fsS "$HEALTH_URL" >/dev/null 2>&1 && { rb_ok=1; break; }
+            stack_healthy && { rb_ok=1; break; }
             sleep 3
         done
         if [ "$rb_ok" = "1" ]; then
@@ -510,6 +642,14 @@ fi
 # update finishes — so its ExecStartPre re-adopts the deployed version. Keeping the
 # refresh in systemd (which survives rollbacks, unlike this script) means a rollback
 # through an older version and back never strands the agent on stale code.
+
+# The images this update replaced are now dangling, and each update leaves build
+# cache behind: drop both so disk use stays flat from one update to the next. Recent
+# cache is kept so the next build is still fast. Never fatal.
+write_status 97 "running" "Cleaning up old images..."
+reclaim_disk light
+echo "Disk after update: $(free_mb) MB free" >> "$LOG_FILE"
+
 NEW_VERSION="$(cat "${INSTALL_DIR}/VERSION" 2>/dev/null | tr -d '[:space:]')"
 write_status 100 "done" "Update complete${NEW_VERSION:+ — now on v${NEW_VERSION}} (${NEW_SHA:0:8})"
 exit 0
