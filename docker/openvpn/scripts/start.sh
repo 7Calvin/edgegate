@@ -54,12 +54,17 @@ chmod +x /etc/openvpn/scripts/*.sh 2>/dev/null || true
 # oracle. It lives on the volume the backend also mounts, so no compose change is
 # needed. Readable only by the backend (uid 1000) and by the hooks, which OpenVPN
 # runs as nobody:nogroup.
+# Group OpenVPN drops to (hooks and ccd reads run as it). server.conf is preserved
+# across updates, so read it from there instead of assuming; ours has always been nogroup.
+OVPN_GROUP="$(awk '$1=="group"{print $2; exit}' /etc/openvpn/server.conf 2>/dev/null)"
+getent group "${OVPN_GROUP:-}" >/dev/null 2>&1 || OVPN_GROUP=nogroup
+
 HOOK_SECRET_FILE=/etc/openvpn/hook.secret
 if [ ! -s "$HOOK_SECRET_FILE" ]; then
     echo "Generating OpenVPN hook secret..."
     (umask 077; openssl rand -hex 32 > "$HOOK_SECRET_FILE")
 fi
-chown 1000:nogroup "$HOOK_SECRET_FILE"
+chown "1000:${OVPN_GROUP}" "$HOOK_SECRET_FILE"
 chmod 440 "$HOOK_SECRET_FILE"
 
 # Setup EasyRSA on volume
@@ -71,7 +76,12 @@ fi
 
 # Create required directories
 mkdir -p /etc/openvpn/{ccd,logs,pki,firewall}
-chmod 777 /etc/openvpn/ccd  # Allow backend to write CCD files
+# ccd: written by the backend (uid 1000), only READ by OpenVPN (nobody:nogroup). It was
+# 777, so a compromised OpenVPN process could hand itself any client's IP/routes. setgid
+# keeps files the backend creates later in OpenVPN's group.
+chown -R "1000:${OVPN_GROUP}" /etc/openvpn/ccd
+chmod 2750 /etc/openvpn/ccd
+find /etc/openvpn/ccd -type f -exec chmod 640 {} + 2>/dev/null || true
 chmod 777 /etc/openvpn/logs  # Allow nobody user to write logs
 
 # Create log files with proper permissions (OpenVPN runs as nobody)
@@ -122,6 +132,16 @@ if [ ! -f "/etc/openvpn/ca.crt" ] || [ ! -f "/etc/openvpn/ta.key" ] || [ ! -f "/
     echo "PKI initialized successfully"
 else
     echo "PKI already exists, skipping initialization"
+fi
+
+# PKI (incl. the CA private key): only the backend (uid 1000) runs easy-rsa against it.
+# It was world-readable/writable (777), so the OpenVPN process — which runs as nobody and
+# faces the internet — could read ca.key and mint client certificates. OpenVPN itself
+# never reads this tree (it uses the copies in /etc/openvpn, loaded as root before it
+# drops privileges). Re-asserted on every start so existing installs are fixed too.
+if [ -d /etc/openvpn/easy-rsa/pki ]; then
+    chown -R 1000:1000 /etc/openvpn/easy-rsa/pki
+    chmod -R u+rwX,go-rwx /etc/openvpn/easy-rsa/pki
 fi
 
 # Return to OpenVPN directory

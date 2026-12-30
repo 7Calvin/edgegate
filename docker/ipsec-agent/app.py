@@ -197,6 +197,61 @@ def reclaim_docker_disk_if_low(min_free_mb=4096):
 reclaim_docker_disk_if_low()
 
 
+def harden_agent_units():
+    """Move the agents' API tokens out of their systemd unit files. The units are
+    world-readable (and `systemctl show` hands Environment= to any local user), so any
+    account on the host could read the tokens that drive IPsec and the updater as root.
+    They go into root-only EnvironmentFiles instead. Runs here because updates do not
+    re-run install.sh; idempotent, never fatal, and never leaves a unit without a token
+    (the env file is written and read back before the unit is touched)."""
+    import fcntl
+    import re
+    units = (
+        ('/etc/systemd/system/ipsec-agent.service', 'IPSEC_AGENT_TOKEN', '/opt/edgegate/ipsec-agent.env'),
+        ('/etc/systemd/system/update-agent.service', 'UPDATE_AGENT_TOKEN', '/opt/edgegate/update-agent.env'),
+    )
+    try:
+        with open('/run/edgegate-harden.lock', 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            changed = False
+            for unit, var, envfile in units:
+                try:
+                    with open(unit) as f:
+                        body = f.read()
+                except OSError:
+                    continue
+                m = re.search(r'^Environment="?%s=([^"\n]*)"?[ \t]*$' % var, body, re.M)
+                if not m:
+                    continue  # already migrated (or not ours)
+                token = m.group(1)
+                if not re.fullmatch(r'[A-Za-z0-9._+/=-]{8,}', token):
+                    logger.warning("harden_agent_units: unexpected token format in %s, left as is", unit)
+                    continue
+                fd = os.open(envfile + '.tmp', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, 'w') as f:
+                    f.write('%s=%s\n' % (var, token))
+                os.chmod(envfile + '.tmp', 0o600)
+                os.replace(envfile + '.tmp', envfile)
+                with open(envfile) as f:
+                    if f.read().strip() != '%s=%s' % (var, token):
+                        continue
+                new_body = body[:m.start()] + 'EnvironmentFile=%s' % envfile + body[m.end():]
+                with open(unit + '.tmp', 'w') as f:
+                    f.write(new_body)
+                os.chmod(unit + '.tmp', 0o644)
+                os.replace(unit + '.tmp', unit)
+                changed = True
+                logger.info("Moved %s out of %s into %s (0600)", var, unit, envfile)
+            if changed:
+                subprocess.run(['systemctl', 'daemon-reload'], check=False,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("harden_agent_units failed: %s", e)
+
+
+harden_agent_units()
+
+
 def check_auth():
     # Constant-time comparison to avoid a token timing side-channel.
     header = request.headers.get('Authorization', '')

@@ -137,10 +137,22 @@ class User(Base):
 
     @property
     def requires_mfa_on_login(self) -> bool:
-        """Check if MFA is required for login"""
+        """Panel login: MFA is asked whenever the user HAS it enabled — whether the admin
+        required it or the user turned it on themselves. (It used to be asked only when
+        the admin had also flagged mfa_required, so a self-enabled MFA protected nothing.)"""
         if self.user_type == UserType.SERVICE:
             return False
-        return self.mfa_required and self.mfa_enabled
+        return bool(self.mfa_enabled)
+
+    @property
+    def blocks_vpn_password_auth(self) -> bool:
+        """VPN (OpenVPN username/password) cannot carry a second factor, so an account that
+        must use MFA is refused there. This keeps the rule that has always applied to the
+        VPN — admin-required AND enabled — so tightening the panel rule above does not
+        cut VPN access for users who merely enabled MFA on their own."""
+        if self.user_type == UserType.SERVICE:
+            return False
+        return bool(self.mfa_required and self.mfa_enabled)
 
     @property
     def is_service_account(self) -> bool:

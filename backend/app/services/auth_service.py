@@ -39,10 +39,14 @@ class AuthService:
         username: str,
         password: str,
         mfa_code: Optional[str] = None,
-        client_ip: Optional[str] = None
+        client_ip: Optional[str] = None,
+        vpn: bool = False,
     ) -> Tuple[Optional[User], Optional[str], bool]:
         """
         Authenticate user with username/password and optional MFA.
+
+        vpn=True is the OpenVPN password hook, which has its own MFA rule
+        (see User.blocks_vpn_password_auth).
 
         Returns:
             Tuple of (user, error_message, mfa_pending)
@@ -100,7 +104,7 @@ class AuthService:
             return None, "Account has expired", False
 
         # Check MFA
-        if user.requires_mfa_on_login:
+        if (user.blocks_vpn_password_auth if vpn else user.requires_mfa_on_login):
             if not mfa_code:
                 # MFA required but not provided
                 return user, None, True

@@ -758,7 +758,8 @@ async def vpn_authenticate(
     user, error, mfa_pending = await auth_service.authenticate_user(
         username=data.username,
         password=data.password,
-        client_ip=data.client_ip
+        client_ip=data.client_ip,
+        vpn=True,
     )
 
     if error:

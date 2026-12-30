@@ -527,6 +527,9 @@ install_ipsec_agent() {
     # Save token
     echo "$IPSEC_AGENT_TOKEN" > /opt/edgegate/ipsec-agent.token
     chmod 600 /opt/edgegate/ipsec-agent.token
+    # The unit file is world-readable: the token goes in a root-only EnvironmentFile.
+    ( umask 077; echo "IPSEC_AGENT_TOKEN=$IPSEC_AGENT_TOKEN" > /opt/edgegate/ipsec-agent.env )
+    chmod 600 /opt/edgegate/ipsec-agent.env
 
     # Create systemd service
     cat > /etc/systemd/system/ipsec-agent.service << EOF
@@ -540,7 +543,7 @@ Type=simple
 User=root
 Group=root
 WorkingDirectory=$IPSEC_AGENT_DIR
-Environment="IPSEC_AGENT_TOKEN=$IPSEC_AGENT_TOKEN"
+EnvironmentFile=/opt/edgegate/ipsec-agent.env
 Environment="IPSEC_AGENT_PORT=8101"
 ExecStart=$IPSEC_AGENT_DIR/venv/bin/gunicorn -w 2 -b 0.0.0.0:8101 app:app
 Restart=always
@@ -585,6 +588,8 @@ install_update_agent() {
     # Save token
     echo "$UPDATE_AGENT_TOKEN" > /opt/edgegate/update-agent.token
     chmod 600 /opt/edgegate/update-agent.token
+    ( umask 077; echo "UPDATE_AGENT_TOKEN=$UPDATE_AGENT_TOKEN" > /opt/edgegate/update-agent.env )
+    chmod 600 /opt/edgegate/update-agent.env
 
     # systemd service
     cat > /etc/systemd/system/update-agent.service << EOF
@@ -598,7 +603,7 @@ Type=simple
 User=root
 Group=root
 WorkingDirectory=$UPDATE_AGENT_DIR
-Environment="UPDATE_AGENT_TOKEN=$UPDATE_AGENT_TOKEN"
+EnvironmentFile=/opt/edgegate/update-agent.env
 Environment="UPDATE_AGENT_PORT=8102"
 Environment="INSTALL_DIR=/opt/edgegate"
 Environment="REPO_DIR=/opt/edgegate/repo"

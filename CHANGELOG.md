@@ -9,6 +9,20 @@ e o versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 > IPsec HA/failover) está em [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## [Não lançado]
+### Segurança
+- **MFA ativado pelo próprio usuário passa a valer no login do painel**: o código só era
+  pedido quando o admin também marcava "MFA obrigatório"; quem ativava por conta própria
+  continuava entrando só com a senha. Agora é pedido sempre que o MFA está ativo. Quem
+  perdeu o autenticador usa um código de backup ou pede ao admin o reset de MFA. O acesso
+  VPN não muda (continua recusado só para contas com MFA obrigatório).
+- **Tokens dos agentes fora das units do systemd**: os tokens do ipsec-agent e do
+  update-agent ficavam em arquivos de unit legíveis por qualquer usuário do host (e no
+  `systemctl show`). Passam para arquivos `*.env` só de root; instalações existentes são
+  migradas sozinhas no update.
+- **Chave da CA e ccd do OpenVPN**: o PKI (incluindo `ca.key`) e o diretório `ccd` ficavam
+  com permissão 777 no volume. O processo do OpenVPN, que roda sem privilégio e é o que
+  fica exposto à internet, conseguia ler a chave da CA e reescrever o IP/rotas de qualquer
+  cliente. O PKI passa a ser só do backend e o `ccd` fica somente leitura para o OpenVPN.
 
 ## [2.3.4] — 2026-12-30
 ### Corrigido
