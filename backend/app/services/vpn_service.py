@@ -22,6 +22,17 @@ from app.models.vpn_profile import VPNProfile, AuthMethod
 from app.models.ip_pool import IPPool
 from app.core.config import settings
 from app.schemas.vpn import VPNProfileCreate, VPNProfileUpdate
+from app.core.netvalid import strict_ip_address, is_dns_domain, is_hostname_or_ip
+
+
+def _is_safe_ip(value) -> bool:
+    """Sink-side guard: values read back from the stored config (or a restored one)
+    are re-checked before being written into server.conf / a client .ovpn."""
+    try:
+        strict_ip_address(str(value))
+        return True
+    except ValueError:
+        return False
 
 logger = logging.getLogger(__name__)
 
@@ -230,13 +241,13 @@ class VPNService:
         split_domains = [
             str(d).strip().lstrip(".")
             for d in (server_config.get("split_dns_domains") or [])
-            if str(d).strip()
+            if str(d).strip() and is_dns_domain(str(d).strip().lstrip("."))
         ]
 
         # Resolvers to push: internal DNS first, then dns_servers, de-duplicated.
         resolvers = []
         for ip in ([internal_dns] if internal_dns else []) + dns_servers:
-            if ip and ip not in resolvers:
+            if ip and _is_safe_ip(ip) and ip not in resolvers:
                 resolvers.append(ip)
 
         lines = []
@@ -260,6 +271,11 @@ class VPNService:
         # Load server configuration
         server_config = get_server_config()
         server_host = server_config.get("server_host", settings.OPENVPN_HOST)
+        server_host = str(server_host).strip()
+        if not is_hostname_or_ip(server_host):  # never emit a tampered value into a client .ovpn
+            logger.warning("Stored VPN server_host %r is not a hostname/IP; using %s in the .ovpn",
+                           server_host, settings.OPENVPN_HOST)
+            server_host = settings.OPENVPN_HOST
         server_port = profile.custom_port or server_config.get("server_port", settings.OPENVPN_PORT)
         protocol = server_config.get("protocol", "udp")
         if profile.tcp_mode:
@@ -1189,13 +1205,13 @@ class VPNService:
         MARK_END = "# <<< managed-dns (edgegate) <<<"
         dns_servers = [str(d).strip() for d in (dns_servers or []) if str(d).strip()]
         internal_dns_server = (internal_dns_server or "").strip()
-        split_dns_domains = [str(d).strip().lstrip(".") for d in (split_dns_domains or []) if str(d).strip()]
+        split_dns_domains = [str(d).strip().lstrip(".") for d in (split_dns_domains or []) if str(d).strip() and is_dns_domain(str(d).strip().lstrip("."))]
 
         try:
             # Resolvers to push: internal DNS first, then dns_servers, de-duplicated.
             resolvers = []
             for ip in ([internal_dns_server] if internal_dns_server else []) + dns_servers:
-                if ip and ip not in resolvers:
+                if ip and _is_safe_ip(ip) and ip not in resolvers:
                     resolvers.append(ip)
 
             # Build the managed block for the current mode
@@ -1287,6 +1303,11 @@ class VPNService:
         # Load server configuration
         server_config = get_server_config()
         server_host = server_config.get("server_host", settings.OPENVPN_HOST)
+        server_host = str(server_host).strip()
+        if not is_hostname_or_ip(server_host):  # never emit a tampered value into a client .ovpn
+            logger.warning("Stored VPN server_host %r is not a hostname/IP; using %s in the .ovpn",
+                           server_host, settings.OPENVPN_HOST)
+            server_host = settings.OPENVPN_HOST
         server_port = server_config.get("server_port", settings.OPENVPN_PORT)
         protocol = server_config.get("protocol", "udp")
         dns_servers = server_config.get("dns_servers", [])

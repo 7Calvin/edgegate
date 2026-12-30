@@ -18,6 +18,15 @@ IP_MAX_FAILURES = 20
 USER_MAX_FAILURES = 8
 WINDOW_SECONDS = 15 * 60
 
+# VPN (OpenVPN auth hook) uses its OWN counters: a client retrying a stale password must
+# not lock that user's panel login, and a whole office usually shares one source IP.
+VPN_IP_MAX_FAILURES = 60
+VPN_USER_MAX_FAILURES = 10
+_SCOPES = {
+    "login": ("login_fail", IP_MAX_FAILURES, USER_MAX_FAILURES),
+    "vpn": ("vpn_fail", VPN_IP_MAX_FAILURES, VPN_USER_MAX_FAILURES),
+}
+
 
 @dataclass
 class RateLimitStatus:
@@ -25,22 +34,23 @@ class RateLimitStatus:
     retry_after: int = 0
 
 
-def _keys(client_ip: Optional[str], username: Optional[str]) -> List[Tuple[str, int]]:
+def _keys(client_ip: Optional[str], username: Optional[str], scope: str = "login") -> List[Tuple[str, int]]:
+    prefix, ip_max, user_max = _SCOPES[scope]
     keys: List[Tuple[str, int]] = []
     if client_ip:
-        keys.append((f"login_fail:ip:{client_ip}", IP_MAX_FAILURES))
+        keys.append((f"{prefix}:ip:{client_ip}", ip_max))
     if username:
-        keys.append((f"login_fail:user:{username.lower()}", USER_MAX_FAILURES))
+        keys.append((f"{prefix}:user:{username.lower()}", user_max))
     return keys
 
 
-async def check_login_allowed(client_ip: Optional[str], username: Optional[str]) -> RateLimitStatus:
+async def check_login_allowed(client_ip: Optional[str], username: Optional[str], scope: str = "login") -> RateLimitStatus:
     """Return whether this login attempt is currently allowed (fails open)."""
     r = get_redis()
     if r is None:
         return RateLimitStatus(limited=False)
     try:
-        for key, limit in _keys(client_ip, username):
+        for key, limit in _keys(client_ip, username, scope):
             count = await r.get(key)
             if count is not None and int(count) >= limit:
                 ttl = await r.ttl(key)
@@ -50,13 +60,13 @@ async def check_login_allowed(client_ip: Optional[str], username: Optional[str])
     return RateLimitStatus(limited=False)
 
 
-async def record_login_failure(client_ip: Optional[str], username: Optional[str]) -> None:
+async def record_login_failure(client_ip: Optional[str], username: Optional[str], scope: str = "login") -> None:
     """Increment the failure counters (and set the window TTL on first failure)."""
     r = get_redis()
     if r is None:
         return
     try:
-        for key, _ in _keys(client_ip, username):
+        for key, _ in _keys(client_ip, username, scope):
             n = await r.incr(key)
             if n == 1:
                 await r.expire(key, WINDOW_SECONDS)
@@ -64,13 +74,13 @@ async def record_login_failure(client_ip: Optional[str], username: Optional[str]
         logger.warning("Login failure record failed: %s", e)
 
 
-async def record_login_success(client_ip: Optional[str], username: Optional[str]) -> None:
+async def record_login_success(client_ip: Optional[str], username: Optional[str], scope: str = "login") -> None:
     """Clear the failure counters after a correct password."""
     r = get_redis()
     if r is None:
         return
     try:
-        keys = [k for k, _ in _keys(client_ip, username)]
+        keys = [k for k, _ in _keys(client_ip, username, scope)]
         if keys:
             await r.delete(*keys)
     except Exception as e:

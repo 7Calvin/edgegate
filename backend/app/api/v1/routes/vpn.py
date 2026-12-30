@@ -1,7 +1,12 @@
 """
 VPN Routes - Profiles, Certificates, Configs
 """
-from fastapi import APIRouter, Depends, HTTPException, status, Response
+import hmac
+import logging
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status, Response
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
@@ -21,8 +26,41 @@ from app.schemas.vpn import (
 )
 from app.schemas.common import MessageResponse
 from app.core.config import settings
+from app.core.rate_limit import check_login_allowed, record_login_failure, record_login_success
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Shared secret for the OpenVPN hook endpoints (/vpn/auth, /vpn/connections/*).
+# The OpenVPN container generates it on start into the volume both containers mount
+# (docker/openvpn/scripts/start.sh) and its hook scripts send it as X-OpenVPN-Secret.
+# Living on the shared volume (not in compose env) means existing boxes get it on a
+# plain update — update.sh never syncs docker-compose.yml.
+_HOOK_SECRET_FILE = Path(settings.OPENVPN_CONFIG_DIR) / "hook.secret"
+
+
+def _read_hook_secret() -> str:
+    try:
+        return _HOOK_SECRET_FILE.read_text().strip()
+    except OSError:
+        return ""
+
+
+async def require_openvpn_hook(x_openvpn_secret: Optional[str] = Header(None)) -> None:
+    """Only the OpenVPN container may call the hook endpoints. They are routed under
+    /api like everything else, so without this they are an unauthenticated,
+    unthrottled password oracle (and a way to forge connection records) from the
+    internet. Fails CLOSED when the secret file is missing or empty."""
+    expected = _read_hook_secret()
+    if not expected:
+        logger.error("OpenVPN hook secret %s missing/empty - rejecting hook call", _HOOK_SECRET_FILE)
+    if (
+        not expected
+        or not x_openvpn_secret
+        or not hmac.compare_digest(x_openvpn_secret.encode(), expected.encode())
+    ):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
 
 @router.get("/profile", response_model=VPNProfileResponse)
@@ -45,11 +83,15 @@ async def get_my_vpn_profile(
 
 @router.post("/profile", response_model=VPNProfileResponse, status_code=status.HTTP_201_CREATED)
 async def create_my_vpn_profile(
-    user: User = Depends(get_current_active_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Create VPN profile for current user.
+    Create VPN profile for the calling ADMIN.
+
+    VPN access is opt-in: for everyone else an admin grants it via
+    POST /vpn/profiles/{user_id}. Leaving this open to any authenticated user let
+    them grant themselves VPN access.
 
     This generates certificates and assigns an IP address.
     """
@@ -128,6 +170,14 @@ async def regenerate_certificate(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="VPN profile not found"
+        )
+
+    # Regenerating deletes the profile and creates a fresh ACTIVE one, so it must not
+    # be available on a disabled/revoked profile — that undid an admin "Desativar VPN".
+    if not profile.is_active or profile.is_revoked:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="VPN access is disabled for this user"
         )
 
     # Revoke old certificate
@@ -681,7 +731,8 @@ async def download_server_config(
 @router.post("/auth")
 async def vpn_authenticate(
     data: VPNAuthRequest,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _hook: None = Depends(require_openvpn_hook),
 ):
     """
     OpenVPN authentication endpoint.
@@ -693,11 +744,27 @@ async def vpn_authenticate(
 
     auth_service = AuthService(db)
 
+    # Brute-force window like the panel login, on separate counters (scope "vpn").
+    # client_ip is the address OpenVPN saw — trustworthy now that only the OpenVPN
+    # container can call this.
+    rl = await check_login_allowed(data.client_ip, data.username, scope="vpn")
+    if rl.limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts. Please try again later.",
+            headers={"Retry-After": str(rl.retry_after)},
+        )
+
     user, error, mfa_pending = await auth_service.authenticate_user(
         username=data.username,
         password=data.password,
         client_ip=data.client_ip
     )
+
+    if error:
+        await record_login_failure(data.client_ip, data.username, scope="vpn")
+    elif not mfa_pending:
+        await record_login_success(data.client_ip, data.username, scope="vpn")
 
     if error or mfa_pending:
         raise HTTPException(
@@ -731,7 +798,8 @@ async def vpn_authenticate(
 @router.post("/connections/connect")
 async def vpn_client_connected(
     data: VPNConnectRequest,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _hook: None = Depends(require_openvpn_hook),
 ):
     """
     Called when a VPN client connects.
@@ -780,7 +848,8 @@ async def vpn_client_connected(
 @router.post("/connections/disconnect")
 async def vpn_client_disconnected(
     data: VPNDisconnectRequest,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _hook: None = Depends(require_openvpn_hook),
 ):
     """
     Called when a VPN client disconnects.

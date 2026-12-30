@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from datetime import datetime, timedelta
 from uuid import UUID
 import ipaddress
+from app.core.netvalid import strict_ip_address, strict_ip_network, is_dns_domain, is_hostname_or_ip
 import re
 
 from app.models.vpn_profile import AuthMethod
@@ -49,7 +50,7 @@ class VPNProfileCreate(VPNProfileBase):
     def validate_networks(cls, v):
         for network in v:
             try:
-                ipaddress.ip_network(network, strict=False)
+                strict_ip_network(network, strict=False)
             except ValueError:
                 raise ValueError(f"Invalid network: {network}")
         return v
@@ -59,7 +60,7 @@ class VPNProfileCreate(VPNProfileBase):
     def validate_dns_servers(cls, v):
         for ip in v:
             try:
-                ipaddress.ip_address(ip)
+                strict_ip_address(ip)
             except ValueError:
                 raise ValueError(f"Invalid DNS server IP: {ip}")
         return v
@@ -94,7 +95,7 @@ class VPNProfileUpdate(BaseModel):
             return v
         for network in v:
             try:
-                ipaddress.ip_network(network, strict=False)
+                strict_ip_network(network, strict=False)
             except ValueError:
                 raise ValueError(f"Invalid network: {network}")
         return v
@@ -106,7 +107,7 @@ class VPNProfileUpdate(BaseModel):
             return v
         for ip in v:
             try:
-                ipaddress.ip_address(ip)
+                strict_ip_address(ip)
             except ValueError:
                 raise ValueError(f"Invalid DNS server IP: {ip}")
         return v
@@ -234,7 +235,7 @@ class VPNServerConfig(BaseModel):
     def validate_dns_servers(cls, v):
         for ip in v:
             try:
-                ipaddress.ip_address(ip)
+                strict_ip_address(ip)
             except ValueError:
                 raise ValueError(f"Invalid DNS server IP: {ip}")
         return v
@@ -246,7 +247,7 @@ class VPNServerConfig(BaseModel):
         if v is None or not str(v).strip():
             return ""
         try:
-            ipaddress.ip_address(str(v).strip())
+            strict_ip_address(str(v).strip())
         except ValueError:
             raise ValueError(f"Invalid internal DNS server IP: {v}")
         return str(v).strip()
@@ -259,7 +260,7 @@ class VPNServerConfig(BaseModel):
             d = str(d).strip().lstrip(".")
             if not d:
                 continue
-            if " " in d or "/" in d:
+            if not is_dns_domain(d):
                 raise ValueError(f"Invalid domain: {d}")
             cleaned.append(d)
         return cleaned
@@ -269,7 +270,7 @@ class VPNServerConfig(BaseModel):
     def validate_push_routes(cls, v):
         for route in v:
             try:
-                ipaddress.ip_network(route, strict=False)
+                strict_ip_network(route, strict=False)
             except ValueError:
                 raise ValueError(f"Invalid route: {route}")
         return v
@@ -278,7 +279,7 @@ class VPNServerConfig(BaseModel):
     @classmethod
     def validate_vpn_network(cls, v):
         try:
-            ipaddress.ip_address(v)
+            strict_ip_address(v)
         except ValueError:
             raise ValueError(f"Invalid network address: {v}")
         return v
@@ -300,7 +301,7 @@ class VPNProfileIPReassign(BaseModel):
     @classmethod
     def _valid_ip(cls, v):
         try:
-            ip = ipaddress.ip_address(str(v).strip())
+            ip = strict_ip_address(str(v).strip())
         except ValueError:
             raise ValueError(f"Endereço IP inválido: {v}")
         if ip.version != 4:
@@ -327,7 +328,7 @@ class VPNNetworkChangeRequest(BaseModel):
     @classmethod
     def _valid_network(cls, v):
         try:
-            ipaddress.ip_address(v)
+            strict_ip_address(v)
         except ValueError:
             raise ValueError(f"Endereço de rede inválido: {v}")
         return v
@@ -336,7 +337,7 @@ class VPNNetworkChangeRequest(BaseModel):
     @classmethod
     def _valid_netmask(cls, v):
         try:
-            ipaddress.ip_network(f"0.0.0.0/{v}", strict=False)
+            strict_ip_network(f"0.0.0.0/{v}", strict=False)
         except ValueError:
             raise ValueError(f"Máscara inválida: {v}")
         return v
@@ -361,6 +362,18 @@ class VPNServerConfigUpdate(BaseModel):
     keepalive_interval: Optional[int] = Field(None, ge=1, le=300)
     keepalive_timeout: Optional[int] = Field(None, ge=10, le=600)
 
+    @field_validator("server_host")
+    @classmethod
+    def validate_server_host(cls, v):
+        # Written verbatim into every client .ovpn (`remote <host> <port>`): anything
+        # but a plain hostname/IP would let extra directives ride along.
+        if v is None:
+            return v
+        v = str(v).strip()
+        if not is_hostname_or_ip(v):
+            raise ValueError("Invalid server host (must be a hostname or IP address)")
+        return v
+
     @field_validator("dns_servers")
     @classmethod
     def validate_dns_servers(cls, v):
@@ -368,7 +381,7 @@ class VPNServerConfigUpdate(BaseModel):
             return v
         for ip in v:
             try:
-                ipaddress.ip_address(ip)
+                strict_ip_address(ip)
             except ValueError:
                 raise ValueError(f"Invalid DNS server IP: {ip}")
         return v
@@ -381,7 +394,7 @@ class VPNServerConfigUpdate(BaseModel):
         if not str(v).strip():
             return ""
         try:
-            ipaddress.ip_address(str(v).strip())
+            strict_ip_address(str(v).strip())
         except ValueError:
             raise ValueError(f"Invalid internal DNS server IP: {v}")
         return str(v).strip()
@@ -396,7 +409,7 @@ class VPNServerConfigUpdate(BaseModel):
             d = str(d).strip().lstrip(".")
             if not d:
                 continue
-            if " " in d or "/" in d:
+            if not is_dns_domain(d):
                 raise ValueError(f"Invalid domain: {d}")
             cleaned.append(d)
         return cleaned
@@ -408,7 +421,7 @@ class VPNServerConfigUpdate(BaseModel):
             return v
         for route in v:
             try:
-                ipaddress.ip_network(route, strict=False)
+                strict_ip_network(route, strict=False)
             except ValueError:
                 raise ValueError(f"Invalid route: {route}")
         return v

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from datetime import datetime
 from uuid import UUID
 import ipaddress
+from app.core.netvalid import strict_ip_address, strict_ip_network
 import re
 
 from app.models.firewall import FirewallAction, ProtocolType, NATType
@@ -52,7 +53,7 @@ class FirewallRuleCreate(FirewallRuleBase):
     def validate_network(cls, v):
         if v is not None:
             try:
-                ipaddress.ip_network(v, strict=False)
+                strict_ip_network(v, strict=False)
             except ValueError:
                 raise ValueError(f"Invalid network: {v}")
         return v
@@ -105,7 +106,7 @@ class FirewallRuleUpdate(BaseModel):
     def validate_network(cls, v):
         if v is not None:
             try:
-                ipaddress.ip_network(v, strict=False)
+                strict_ip_network(v, strict=False)
             except ValueError:
                 raise ValueError(f"Invalid network: {v}")
         return v
@@ -227,7 +228,7 @@ class NATRuleCreate(NATRuleBase):
     @classmethod
     def validate_ip(cls, v):
         try:
-            ipaddress.ip_address(v)
+            strict_ip_address(v)
         except ValueError:
             raise ValueError(f"Invalid IP address: {v}")
         return v
@@ -241,10 +242,10 @@ class NATRuleCreate(NATRuleBase):
                 if not part:
                     continue
                 try:
-                    ipaddress.ip_network(part, strict=False)
+                    strict_ip_network(part, strict=False)
                 except ValueError:
                     try:
-                        ipaddress.ip_address(part)
+                        strict_ip_address(part)
                     except ValueError:
                         raise ValueError(f"Invalid IP/CIDR: {part}")
         return v
@@ -270,10 +271,10 @@ class NATRuleUpdate(BaseModel):
                 if not part:
                     continue
                 try:
-                    ipaddress.ip_network(part, strict=False)
+                    strict_ip_network(part, strict=False)
                 except ValueError:
                     try:
-                        ipaddress.ip_address(part)
+                        strict_ip_address(part)
                     except ValueError:
                         raise ValueError(f"Invalid IP/CIDR: {part}")
         return v

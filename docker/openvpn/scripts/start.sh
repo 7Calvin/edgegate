@@ -48,6 +48,20 @@ echo "Refreshing OpenVPN scripts from image..."
 cp /opt/openvpn-scripts/*.sh /etc/openvpn/scripts/ 2>/dev/null || true
 chmod +x /etc/openvpn/scripts/*.sh 2>/dev/null || true
 
+# Shared secret for the backend hook endpoints (/api/v1/vpn/auth, /vpn/connections/*).
+# The hook scripts send it as X-OpenVPN-Secret and the backend rejects any call
+# without it, so those endpoints can't be used from the internet as a password
+# oracle. It lives on the volume the backend also mounts, so no compose change is
+# needed. Readable only by the backend (uid 1000) and by the hooks, which OpenVPN
+# runs as nobody:nogroup.
+HOOK_SECRET_FILE=/etc/openvpn/hook.secret
+if [ ! -s "$HOOK_SECRET_FILE" ]; then
+    echo "Generating OpenVPN hook secret..."
+    (umask 077; openssl rand -hex 32 > "$HOOK_SECRET_FILE")
+fi
+chown 1000:nogroup "$HOOK_SECRET_FILE"
+chmod 440 "$HOOK_SECRET_FILE"
+
 # Setup EasyRSA on volume
 if [ ! -d "/etc/openvpn/easy-rsa" ]; then
     echo "Setting up EasyRSA..."
@@ -265,6 +279,14 @@ iptables -A FORWARD -i tun0 -o ${PUBLIC_INTERFACE} -j VPN_FILTER
 
 # Allow return traffic from interface to VPN
 iptables -A FORWARD -i ${PUBLIC_INTERFACE} -o tun0 -m state --state ESTABLISHED,RELATED -j ACCEPT
+
+# === INPUT: management interface ===
+# server.conf binds the management port on 0.0.0.0:7505 with no password (the backend
+# reaches it over the docker network). It must never answer on the tunnel side, where
+# any VPN client could list every session, kill other users or stop the server.
+# Applied on every start so existing boxes (whose server.conf is preserved) get it.
+iptables -D INPUT -i tun+ -p tcp --dport 7505 -j DROP 2>/dev/null || true
+iptables -I INPUT -i tun+ -p tcp --dport 7505 -j DROP
 
 # === NAT (MASQUERADE) ===
 echo "  Setting up MASQUERADE for ${PUBLIC_INTERFACE}..."

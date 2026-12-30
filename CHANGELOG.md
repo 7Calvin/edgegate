@@ -9,6 +9,36 @@ e o versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 > IPsec HA/failover) está em [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## [Não lançado]
+### Segurança
+Atualização recomendada para todas as instalações. Nenhuma ação manual: tudo entra pelo
+update do painel.
+- **Endpoints dos hooks do OpenVPN exigem segredo**: `/api/v1/vpn/auth` e
+  `/api/v1/vpn/connections/connect|disconnect` aceitavam chamadas sem autenticação pela
+  internet — dava para testar senhas sem limite de tentativas e forjar registros de conexão.
+  O container OpenVPN gera um segredo no volume compartilhado e o backend recusa (401)
+  qualquer chamada sem ele. A autenticação da VPN ganha limite de tentativas próprio
+  (10 por usuário / 60 por IP em 15 min), separado do login do painel.
+- **Hook de autenticação da VPN**: o corpo da requisição era montado por concatenação, e uma
+  senha com aspas permitia autenticar como um usuário e abrir a sessão com o nome de outro.
+  Os três hooks montam o JSON com `jq`.
+- **Acesso VPN é só por concessão do admin**: um usuário comum conseguia criar o próprio
+  perfil VPN (`POST /vpn/profile`) e reativar um perfil desativado regenerando o certificado.
+  A criação passa a ser só de admin e a regeneração é recusada em perfil desativado/revogado.
+- **MFA**: uma requisição só com a senha zerava o contador de falhas, permitindo tentativas
+  ilimitadas do código. O contador só zera no login completo.
+- **Porta de management do OpenVPN** (7505) bloqueada pelo lado do túnel — um cliente VPN
+  conseguia alcançá-la.
+- **Validação de IPs/redes/hosts**: os validadores aceitavam qualquer texto depois de `%`
+  (scope id IPv6), inclusive quebra de linha, `}` e aspas, em campos que vão para o
+  `swanctl.conf`, `server.conf` e `.ovpn`. Validação estrita em IPsec, VPN e firewall;
+  `server_host` e domínios de split-DNS passam a ser validados, e os valores da VPN são
+  reconferidos na hora de gerar os arquivos.
+- **HTTP → HTTPS**: a porta 80 servia o painel e a API em texto claro. O painel redireciona
+  para HTTPS e a API recusa chamadas em HTTP. Quem termina o TLS antes do Traefik desliga
+  com `FORCE_HTTPS=false` no `.env` (API) **e** `FORCE_HTTPS=false` em `environment:` do
+  serviço `frontend` no `docker-compose.yml` (instalações novas já leem do `.env`).
+- **Cotas**: o usuário conseguia alterar os próprios limites (conexões simultâneas, banda,
+  cota mensal) em `PATCH /users/me`.
 
 ## [2.3.1] — 2026-12-30
 ### Corrigido

@@ -27,6 +27,7 @@ from app.schemas.firewall import (
 )
 from app.schemas.common import MessageResponse, PaginatedResponse
 from app.core.config import settings
+from app.core.netvalid import strict_ip_network
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +132,7 @@ def _validate_networks(networks: List[str]) -> Optional[str]:
         return "Informe ao menos uma rede."
     for n in networks:
         try:
-            ipaddress.ip_network(n, strict=False)
+            strict_ip_network(n, strict=False)
         except ValueError:
             return f"Rede inválida: '{n}'"
     return None

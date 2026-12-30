@@ -391,7 +391,7 @@ async def update_nat_gateway(
     db: AsyncSession = Depends(get_db),
 ):
     """Save the NAT gateway config and ask the agent to (re)apply it (admin-only)."""
-    import ipaddress
+    from app.core.netvalid import strict_ip_network
     from sqlalchemy import select
     from app.api.v1.routes.firewall import apply_gateway_via_agent
 
@@ -402,7 +402,7 @@ async def update_nat_gateway(
         )
     if data.network:
         try:
-            ipaddress.ip_network(data.network.strip(), strict=False)
+            strict_ip_network(data.network.strip(), strict=False)
         except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -413,7 +413,7 @@ async def update_nat_gateway(
         if not cidr:
             continue
         try:
-            ipaddress.ip_network(cidr, strict=False)
+            strict_ip_network(cidr, strict=False)
         except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

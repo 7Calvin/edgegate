@@ -4,7 +4,7 @@ EdgeGate - Main Application
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 import time
@@ -59,6 +59,29 @@ if not settings.DEBUG:
         TrustedHostMiddleware,
         allowed_hosts=settings.ALLOWED_HOSTS
     )
+
+
+# HTTPS enforcement. Traefik sets X-Forwarded-Proto on everything it forwards; calls
+# made straight to :8000 inside the docker network (healthcheck, OpenVPN hooks) carry
+# no such header and are left alone.
+@app.middleware("http")
+async def require_https(request: Request, call_next):
+    if (
+        settings.FORCE_HTTPS
+        and not settings.DEBUG
+        and request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "http"
+    ):
+        if request.method in ("GET", "HEAD"):
+            host = request.headers.get("host", "").split(":")[0]
+            target = f"https://{host}{request.url.path}"
+            if request.url.query:
+                target += f"?{request.url.query}"
+            return RedirectResponse(target, status_code=status.HTTP_308_PERMANENT_REDIRECT)
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"error": True, "message": "HTTPS required", "status_code": 400},
+        )
+    return await call_next(request)
 
 
 # Request timing middleware

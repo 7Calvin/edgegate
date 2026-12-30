@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     # DEBUG also forces them on. When off, those paths return 404.
     ENABLE_API_DOCS: bool = False
 
+    # Refuse API calls that reached Traefik over plain HTTP (X-Forwarded-Proto: http):
+    # GET/HEAD are redirected to https://, anything else gets 400. Without it the
+    # port-80 routers serve the whole API in cleartext. Set FORCE_HTTPS=false only if
+    # TLS is terminated by something in FRONT of Traefik that forwards plain HTTP.
+    FORCE_HTTPS: bool = True
+
     # ==================== Trusted Proxies / Client IP ====================
     # Number of reverse-proxy hops in front of the backend that we trust to
     # append X-Forwarded-For. On this stack that is Traefik alone (1). The real

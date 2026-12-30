@@ -1071,6 +1071,7 @@ ${POSTGRES_SERVICE}
     restart: unless-stopped
     environment:
       - VITE_API_URL=https://\${DOMAIN}/api
+      - FORCE_HTTPS=\${FORCE_HTTPS:-true}
     labels:
       - "traefik.enable=true"
       - "traefik.http.services.frontend.loadbalancer.server.port=80"

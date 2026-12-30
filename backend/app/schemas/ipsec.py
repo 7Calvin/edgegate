@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from datetime import datetime
 from uuid import UUID
 import ipaddress
+from app.core.netvalid import strict_ip_address, strict_ip_network
 import re
 
 from app.models.ipsec import IPsecStatus, IKEVersion, DPDAction
@@ -93,7 +94,7 @@ class IPsecConnectionCreate(IPsecConnectionBase):
     def validate_ip(cls, v):
         v = v.strip() if isinstance(v, str) else v  # tolerate pasted leading/trailing spaces
         try:
-            ipaddress.ip_address(v)
+            strict_ip_address(v)
         except ValueError:
             raise ValueError(f"Invalid IP address: {v}")
         return v
@@ -106,7 +107,7 @@ class IPsecConnectionCreate(IPsecConnectionBase):
         subnets = [s.strip() for s in v.split(',')]
         for subnet in subnets:
             try:
-                ipaddress.ip_network(subnet, strict=False)
+                strict_ip_network(subnet, strict=False)
             except ValueError:
                 raise ValueError(f"Invalid subnet: {subnet}")
         # Return normalized format (no extra spaces)
@@ -121,7 +122,7 @@ class IPsecConnectionCreate(IPsecConnectionBase):
             return v
         # ID can be IP address or FQDN
         try:
-            ipaddress.ip_address(v)
+            strict_ip_address(v)
             return v
         except ValueError:
             pass
@@ -137,7 +138,7 @@ class IPsecConnectionCreate(IPsecConnectionBase):
         if not v:
             return v
         try:
-            ipaddress.ip_address(v)
+            strict_ip_address(v)
         except ValueError:
             raise ValueError(f"Invalid backup IP address: {v}")
         return v
@@ -207,7 +208,7 @@ class IPsecConnectionUpdate(BaseModel):
             return v
         v = v.strip()  # tolerate pasted leading/trailing spaces
         try:
-            ipaddress.ip_address(v)
+            strict_ip_address(v)
         except ValueError:
             raise ValueError(f"Invalid IP address: {v}")
         return v
@@ -221,7 +222,7 @@ class IPsecConnectionUpdate(BaseModel):
         if v == "":
             return v  # empty clears the backup
         try:
-            ipaddress.ip_address(v)
+            strict_ip_address(v)
         except ValueError:
             raise ValueError(f"Invalid backup IP address: {v}")
         return v
@@ -247,7 +248,7 @@ class IPsecConnectionUpdate(BaseModel):
         if not v:
             return v
         try:
-            ipaddress.ip_address(v)
+            strict_ip_address(v)
             return v
         except ValueError:
             pass
@@ -288,7 +289,7 @@ class IPsecConnectionUpdate(BaseModel):
         subnets = [s.strip() for s in v.split(',')]
         for subnet in subnets:
             try:
-                ipaddress.ip_network(subnet, strict=False)
+                strict_ip_network(subnet, strict=False)
             except ValueError:
                 raise ValueError(f"Invalid subnet: {subnet}")
         # Return normalized format (no extra spaces)

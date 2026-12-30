@@ -20,17 +20,16 @@ DURATION="$time_duration"
 
 log "$USERNAME disconnected ($VPN_IP) - sent: $BYTES_SENT, recv: $BYTES_RECEIVED, duration: ${DURATION}s"
 
-# Notify backend
-curl -s -X POST "${BACKEND_URL}/api/v1/vpn/connections/disconnect" \
+# Notify backend (shared secret: see start.sh; body built with jq, not by hand)
+HOOK_SECRET=$(cat /etc/openvpn/hook.secret 2>/dev/null)
+BODY_JSON=$(jq -cn --arg u "$USERNAME" --arg v "$VPN_IP" \
+    --arg s "$BYTES_SENT" --arg r "$BYTES_RECEIVED" --arg d "$DURATION" \
+    '{username: $u, vpn_ip: $v, bytes_sent: ($s | tonumber? // 0), bytes_received: ($r | tonumber? // 0), duration: ($d | tonumber? // 0)}')
+
+printf '%s' "$BODY_JSON" | curl -s -X POST "${BACKEND_URL}/api/v1/vpn/connections/disconnect" \
     -H "Content-Type: application/json" \
-    -H "X-OpenVPN-Secret: ${OPENVPN_SECRET:-}" \
-    -d "{
-        \"username\": \"$USERNAME\",
-        \"vpn_ip\": \"$VPN_IP\",
-        \"bytes_sent\": $BYTES_SENT,
-        \"bytes_received\": $BYTES_RECEIVED,
-        \"duration\": $DURATION
-    }" \
+    -H "X-OpenVPN-Secret: ${HOOK_SECRET}" \
+    --data-binary @- \
     --connect-timeout 5 \
     --max-time 10 \
     > /dev/null 2>&1 || true

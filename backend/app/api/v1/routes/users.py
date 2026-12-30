@@ -51,7 +51,11 @@ async def update_current_user_profile(
     """
     # Remove fields that users can't change for themselves
     update_data = data.model_dump(exclude_unset=True)
-    restricted_fields = ["is_admin", "mfa_required", "is_active", "expires_at"]
+    restricted_fields = [
+        "is_admin", "mfa_required", "is_active", "expires_at",
+        # Resource limits are set by an admin — a user must not raise their own.
+        "max_concurrent_connections", "bandwidth_limit_mbps", "quota_monthly_gb",
+    ]
     for field in restricted_fields:
         update_data.pop(field, None)
 

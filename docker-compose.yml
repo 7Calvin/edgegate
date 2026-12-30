@@ -135,6 +135,8 @@ services:
       dockerfile: Dockerfile
     container_name: edgegate-frontend
     restart: unless-stopped
+    environment:
+      - FORCE_HTTPS=${FORCE_HTTPS:-true}
     labels:
       - "traefik.enable=true"
       # Frontend catch-all route (lowest priority)

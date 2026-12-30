@@ -4,6 +4,7 @@ IPsec Routes - StrongSwan Site-to-Site EdgeGate
 from typing import Optional
 from uuid import UUID
 import ipaddress
+from app.core.netvalid import strict_ip_network
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import PlainTextResponse
@@ -611,9 +612,9 @@ def _export_fortigate(c, fortios, wan_pri, wan_bak, lan_if, sla_src, lid_pri, li
 
     lsub = c.left_subnet.split(",")[0].strip()
     rsub = c.right_subnet.split(",")[0].strip()
-    net = ipaddress.ip_network(lsub, strict=False)
+    net = strict_ip_network(lsub, strict=False)
     lnet, lmask = str(net.network_address), str(net.netmask)
-    rnet_o = ipaddress.ip_network(rsub, strict=False)
+    rnet_o = strict_ip_network(rsub, strict=False)
     rnet, rmask = str(rnet_o.network_address), str(rnet_o.netmask)
 
     # Policy source = the client's LAN. Default to the client's protected subnet (an
@@ -622,7 +623,7 @@ def _export_fortigate(c, fortios, wan_pri, wan_bak, lan_if, sla_src, lid_pri, li
     if cl.lower() == "all":
         cli_src, cli_block = "all", ""
     else:
-        cli_o = ipaddress.ip_network(cl, strict=False)
+        cli_o = strict_ip_network(cl, strict=False)
         cli_src = cli_addr
         cli_block = (f'    edit "{cli_addr}"\n'
                      f'        set subnet {cli_o.network_address} {cli_o.netmask}\n'
@@ -1019,6 +1020,14 @@ async def export_connection_config(
     wan_pri, wan_bak, lan_if = wan_pri.strip(), wan_bak.strip(), lan_if.strip()
     sla_src, base = sla_src.strip(), base.strip()
     localid_pri, localid_bak, client_lan = localid_pri.strip(), localid_bak.strip(), client_lan.strip()
+    if client_lan and client_lan.lower() != "all":
+        try:
+            strict_ip_network(client_lan, strict=False)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="client_lan must be a network (e.g. 192.168.1.0/24) or 'all'",
+            )
     service = IPsecService(db)
     conn = await service.get_connection_by_id(connection_id)
     if not conn:

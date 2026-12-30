@@ -113,8 +113,11 @@ async def login(
             detail=error
         )
 
-    # Correct credentials -> clear the failure counters for this IP/username.
-    await record_login_success(client_ip, data.username)
+    # Fully authenticated -> clear the failure counters for this IP/username.
+    # NOT on mfa_pending: a password-only request would otherwise reset the counter
+    # between wrong MFA codes, giving unlimited guesses at the second factor.
+    if not mfa_pending:
+        await record_login_success(client_ip, data.username)
 
     # Block service accounts from web console login
     if user.user_type == UserType.SERVICE:
