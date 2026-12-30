@@ -311,7 +311,7 @@ function TunnelSelector({ value, tunnels, onChange }: { value: string; tunnels: 
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="max-w-[10rem] rounded-lg border border-border bg-secondary/40 px-2 py-1 text-xs font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+      className="max-w-[10rem] rounded-lg border border-input bg-background px-2 py-1 text-xs font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
       title="Filtrar por túnel"
     >
       <option value="all">Todos os túneis</option>

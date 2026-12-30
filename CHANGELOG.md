@@ -9,6 +9,23 @@ e o versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 > IPsec HA/failover) está em [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## [Não lançado]
+### Corrigido
+- **Dashboard — seletor de túnel do card IPsec ilegível**: a lista de opções abria com o
+  fundo branco padrão do navegador e o texto claro do tema por cima. O seletor passa a usar
+  o mesmo fundo opaco dos demais selects, e toda lista de `<select>` nativo herda as cores
+  do tema.
+
+### Alterado
+- **Export FortiGate — conferência pós-colagem**: o script gerado ganhou o passo "0) CONFIRA"
+  com os comandos já preenchidos (interfaces, as duas policies e a rota), e o formulário
+  avisa que o nome das interfaces precisa ser exato. O FortiOS diferencia maiúsculas de
+  minúsculas (`VLAN 10` ≠ `vlan 10`): com o nome errado o CLI recusa as duas policies e o
+  resto aplica — túnel sobe, FortiGate→EdgeGate funciona e EdgeGate→LAN é descartado.
+
+### Validado
+- **ARM64**: instalação limpa em EC2 `t4g.small` (Ubuntu 26.04, strongSwan 6.0.4) sem
+  alterações no projeto — túnel route-based com failover contra FortiGate, tráfego nos dois
+  sentidos e sobrevivência a reboot.
 
 ## [2.3.0] — 2026-10-20
 ### Adicionado

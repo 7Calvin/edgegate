@@ -59,6 +59,12 @@
     font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
+  /* Native <select> popups: without this the browser paints the option list on its
+     default white while the text inherits our light foreground (unreadable). */
+  select option {
+    background-color: hsl(var(--popover));
+    color: hsl(var(--popover-foreground));
+  }
   .font-mono, code, pre, kbd {
     font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   }

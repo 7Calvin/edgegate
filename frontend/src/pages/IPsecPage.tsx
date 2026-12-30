@@ -1335,6 +1335,9 @@ export default function IPsecPage() {
                     <div><Label>Interface LAN</Label><Input value={exportForm.lan_if} onChange={(e) => setExportForm((f) => ({ ...f, lan_if: e.target.value }))} onBlur={(e) => setExportForm((f) => ({ ...f, lan_if: e.target.value.trim() }))} placeholder="ex: internal" /></div>
                     <div><Label>Source do SLA</Label><Input value={exportForm.sla_src} onChange={(e) => setExportForm((f) => ({ ...f, sla_src: e.target.value }))} onBlur={(e) => setExportForm((f) => ({ ...f, sla_src: e.target.value.trim() }))} placeholder="ex: IP LAN do FortiGate" /></div>
                   </div>
+                  <p className="text-[10px] text-muted-foreground -mt-2">
+                    Nomes de interface exatamente como no FortiGate — diferencia maiúsculas (VLAN 10 ≠ vlan 10). Nome errado e o CLI recusa as policies.
+                  </p>
                   <div>
                     <Label>Nome base (FortiGate)</Label>
                     <Input

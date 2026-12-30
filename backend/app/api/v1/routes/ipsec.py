@@ -629,6 +629,17 @@ def _export_fortigate(c, fortios, wan_pri, wan_bak, lan_if, sla_src, lid_pri, li
                      f'    next\n')
     psk = c.psk or "<PSK>"
 
+    # Post-paste check, shared by both templates. FortiOS interface names are
+    # CASE-SENSITIVE and we can't validate them against the peer: a wrong `lan_if`
+    # ("vlan 10" vs "VLAN 10") makes the CLI reject BOTH policies while everything else
+    # applies — tunnel up, FortiGate→EdgeGate OK, EdgeGate→LAN silently dropped.
+    verify = f"""# 0) CONFIRA que tudo entrou — o FortiOS diferencia MAIÚSCULAS/minúsculas em nomes de
+#    interface ("VLAN 10" ≠ "vlan 10"). Nome errado = o CLI recusa as DUAS policies e o
+#    resto aplica: túnel sobe, FortiGate→EdgeGate funciona, EdgeGate→LAN não.
+#      show system interface | grep edit          # nome EXATO de "{lan_if}" / WANs
+#      show firewall policy | grep -f {b}-pol     # devem aparecer {pol_out} e {pol_in}
+#      get router info routing-table details {lnet}   # deve sair pela zona {zone}"""
+
     # Single link, but built INSIDE an SD-WAN zone with ONE member. This is the key to a
     # clean 1-link -> 2-link upgrade: the interface {n1} is already an SD-WAN member and
     # the route/policies already reference the zone (not the interface), so adding a backup
@@ -757,6 +768,7 @@ config firewall policy
 end
 
 # ── IMPORTANTE (depois de colar) ────────────────────────────────────────────
+{verify}
 # 1) Rode  diagnose sys session clear  — sessões em cache seguram o caminho antigo
 #    (rota/NAT) e o tráfego "vai mas não volta". Filtre p/ nossa rede se preferir:
 #      diagnose sys session filter dst {lnet}
@@ -946,6 +958,7 @@ config firewall policy
 end
 
 # ── IMPORTANTE (depois de colar) ────────────────────────────────────────────
+{verify}
 # 1) Rode  diagnose sys session clear  — sessões em cache seguram o caminho antigo
 #    (rota/NAT) e o tráfego "vai mas não volta". Filtre p/ nossa rede se preferir:
 #      diagnose sys session filter dst {lnet}
