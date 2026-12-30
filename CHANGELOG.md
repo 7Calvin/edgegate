@@ -9,6 +9,18 @@ e o versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 > IPsec HA/failover) está em [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## [Não lançado]
+### Corrigido
+Achados ao testar a v2.3.3 com disco cheio de verdade e com um rollback real.
+- **Update com disco cheio durante o build**: quando o build esgotava o disco (0 MB), o
+  `update.sh` não conseguia restaurar a versão anterior nem gravar o resultado — o box ficava
+  com os arquivos da versão nova, os containers da antiga e o status em branco. Agora o
+  espaço do build que falhou é liberado antes de restaurar e de reportar, e a mensagem diz
+  que foi falta de disco.
+- **Status do update**: uma gravação que falha não apaga mais o status anterior, e o
+  update-agent reconhece um update que morreu sem reportar (processo interrompido, reboot,
+  disco cheio) em vez de mostrar "em andamento" para sempre e recusar novos updates.
+- **Rollback automático** restaura também o arquivo `VERSION` — antes o painel continuava
+  mostrando a versão que tinha acabado de ser desfeita.
 
 ## [2.3.3] — 2026-12-30
 ### Alterado

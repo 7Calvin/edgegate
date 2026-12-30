@@ -68,7 +68,11 @@ write_status() {
     local pct="$1" state="$2" msg; msg="$(_json_escape "$3")"
     local err; err="$(_json_escape "${4:-}")"
     local now; now="$(date -u +%FT%TZ)"
-    cat > "${STATUS_FILE}.tmp" <<EOF
+    # Only replace status.json when the new one was written in full: on a full disk the
+    # write fails and would otherwise leave an EMPTY status (the panel then shows "no
+    # update has run"). Keeping the previous one lets the agent report the job as
+    # interrupted at its last known step.
+    if cat > "${STATUS_FILE}.tmp" 2>/dev/null <<EOF
 {
   "job_id": "$(_json_escape "$JOB_ID")",
   "state": "$state",
@@ -79,8 +83,10 @@ write_status() {
   "updated_at": "$now"
 }
 EOF
-    mv -f "${STATUS_FILE}.tmp" "$STATUS_FILE"
-    echo "[$(date -u +%T)] ${pct}% ${state}: $3${4:+ | ERROR: $4}" >> "$LOG_FILE"
+    then
+        mv -f "${STATUS_FILE}.tmp" "$STATUS_FILE"
+    fi
+    echo "[$(date -u +%T)] ${pct}% ${state}: $3${4:+ | ERROR: $4}" >> "$LOG_FILE" 2>/dev/null
 }
 
 fail() {
@@ -508,14 +514,22 @@ write_status 45 "running" "Building images (this can take a few minutes)..."
 if ! build_images; then
     # One retry after freeing everything that can be freed: a build that died for lack
     # of space (or on a corrupt cache layer) usually passes on a clean cache.
-    echo "Build failed (free: $(free_mb) MB). Cleaning up and retrying once..." >> "$LOG_FILE"
-    write_status 47 "running" "Build failed — freeing disk space and retrying once..."
-    reclaim_disk deep
+    left_mb="$(free_mb)"
+    reclaim_disk deep     # first, so the log/status writes below have room on a full disk
+    echo "Build failed (${left_mb} MB were left). Cleaned up; retrying once..." >> "$LOG_FILE"
+    write_status 47 "running" "Build failed — freed disk space, retrying once..."
     echo "Disk before retry: $(free_mb) MB free" >> "$LOG_FILE"
     if ! build_images; then
+        # A build that ran out of space leaves the disk at ~0: at that point neither the
+        # log, nor status.json, nor the git checkout that restores the previous source
+        # can be written. Measure first (the log may not have recorded the error), then
+        # free the failed build's leftovers BEFORE doing anything else.
+        left_mb="$(free_mb)"
+        reclaim_disk deep
         why="Image build failed"
-        tail -n 200 "$LOG_FILE" | grep -qi 'no space left on device' \
-            && why="Image build failed: disk full ($(free_mb) MB free after cleanup)"
+        if [ "$left_mb" -lt 300 ] || tail -n 200 "$LOG_FILE" | grep -qi 'no space left on device'; then
+            why="Image build failed: disk full (${left_mb} MB left during the build, $(free_mb) MB free after cleanup)"
+        fi
         if restore_previous_source; then
             fail 45 "${why} — previous version restored, no containers were changed, system still running"
         fi
@@ -617,6 +631,8 @@ if [ "$healthy" != "1" ]; then
         rsync -a --delete --exclude='__pycache__' --exclude='*.pyc' \
             "${SRC}/backend/" "${INSTALL_DIR}/backend/" >> "$LOG_FILE" 2>&1 || true
         rsync -a --delete "${SRC}/docker/" "${INSTALL_DIR}/docker/" >> "$LOG_FILE" 2>&1 || true
+        # VERSION too — otherwise the panel reports the version that was just rolled back.
+        [ -f "${SRC}/VERSION" ] && cp -f "${SRC}/VERSION" "${INSTALL_DIR}/VERSION"
         compose build $BUILD_SERVICES >> "$LOG_FILE" 2>&1 || true
         compose up -d $BUILD_SERVICES >> "$LOG_FILE" 2>&1 || true
         # Re-check health after rollback

@@ -68,12 +68,38 @@ def _git(*args, cwd=REPO_DIR):
         return -1, "", str(e)
 
 
+def _job_alive():
+    """update.sh / restore.sh hold an flock on update.lock for their whole run. If we can
+    take it, no job is running — whatever status.json says."""
+    import fcntl
+    try:
+        with open(os.path.join(STATE_DIR, "update.lock"), "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return True
+            fcntl.flock(f, fcntl.LOCK_UN)
+            return False
+    except OSError:
+        return False
+
+
 def read_status():
     try:
         with open(STATUS_FILE) as f:
-            return json.load(f)
+            st = json.load(f)
     except (OSError, ValueError):
         return {"state": "idle", "pct": 0, "message": "No update has run yet"}
+    # A job that died without writing its final status (killed, host reboot, disk so
+    # full it could not write) would otherwise show "running" forever and make every
+    # later update answer 409.
+    if st.get("state") == "running" and not _job_alive():
+        st = dict(st, state="failed",
+                  message="The update process ended without reporting a result "
+                          "(interrupted, or the disk was full). Last step: "
+                          + str(st.get("message", "")),
+                  error="interrupted")
+    return st
 
 
 def log_tail(n=80):
